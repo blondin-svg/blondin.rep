@@ -154,9 +154,9 @@ def augment(native, pads, devices):
 
 def proxy(original, args=()):
     if args:
-        os.execv(str(original),[str(original),*args])
+        os.execv("/bin/sh",["/bin/sh",str(original),*args])
     # Keep native output if supplementary detection fails.
-    p = subprocess.run([str(original)], stdout=subprocess.PIPE)
+    p = subprocess.run(["/bin/sh",str(original)], stdout=subprocess.PIPE)
     native = p.stdout.decode("utf-8","replace")
     if p.returncode != 0:
         sys.stdout.buffer.write(p.stdout)
@@ -300,7 +300,7 @@ def diagnostic():
     require_batocera()
     path = target()
     original = native_file(path)
-    native = run([str(original)])
+    native = run(["/bin/sh",str(original)])
     if not native:
         raise RuntimeError("Impossible de lire la sortie native.")
     if ET.fromstring(native).tag != "pads":
@@ -332,7 +332,7 @@ def install():
             return
         raise RuntimeError("Installation ou fichiers préexistants inattendus ; aucun écrasement.")
     original = native_file(path)
-    if not run([str(original)]):
+    if not run(["/bin/sh",str(original)]):
         raise RuntimeError("Script natif non exploitable.")
     BASE.mkdir(mode=0o700,parents=True)
     try:
