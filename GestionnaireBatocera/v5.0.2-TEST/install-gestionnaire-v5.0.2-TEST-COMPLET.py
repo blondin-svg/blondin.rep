@@ -9566,27 +9566,14 @@ v502_pick(){
   shift
   local -a entries=()
   mapfile -t entries < <("$@")
-  n=$# 
-  n="$(printf '%s' "$((0))")"
-  n=$(printf '%s' "$((0))")
-  n=0
-  for line in "$@"; do :; done
-  # Le tableau est rempli par mapfile, sans expansion des noms de fichiers.
-  n=$(printf '%s\n' "$@" >/dev/null; echo 0)
-  n=0
-  for line in "$@"; do :; done
-  n=$(printf '%s' 0)
-  n=0
-  for line in "$@"; do :; done
-  # Nombre réel d'entrées (la syntaxe Bash est insérée ci-dessous).
-  __V502_COUNT__
+  n=${#entries[@]}
   V502_SELECTED=''
   while :; do
     refresh_screen; ui_section "$title"
     if ((n==0)); then ui_print warning 'Aucun élément disponible.'; fi
     for ((i=offset;i<n && i<offset+7;i++)); do
-      line="__V502_ENTRY__"
-      ui_item "$((i-offset+1))) __V502_LABEL__"
+      line="${entries[i]}"
+      ui_item "$((i-offset+1))) ${line#*"
     done
     if ((offset>0)); then ui_item '8) Page précédente'; fi
     if ((offset+7<n)); then ui_item '9) Page suivante'; fi
@@ -9596,7 +9583,168 @@ v502_pick(){
       0|__ESC__) return 1;; q|Q) exit 0;;
       8) ((offset>=7)) && ((offset-=7));;
       9) ((offset+7<n)) && ((offset+=7));;
-      [1-7]) i=$((offset+choice-1)); if ((i<n)); then line="__V502_ENTRY__"; V502_SELECTED="__V502_KEY__"; return 0; fi;;
+      [1-7]) i=$((offset+choice-1)); if ((i<n)); then line="${entries[i]}"; V502_SELECTED="${line%%"; return 0; fi;;
+    esac
+  done
+}
+v502_q_associate(){
+  local mode="$1" file dest
+  v502_pick 'CHOISIR UN JEU QUIVER' v416_q "$mode" || return 0
+  file="$V502_SELECTED"
+  v502_pick 'CHOISIR LE SYSTÈME DE DESTINATION' v416_q destinations || return 0
+  dest="$V502_SELECTED"
+  if confirm "Associer et créer le raccourci : $file → $dest ?"; then
+    v416_q_action associate "$file" "$dest"
+  fi
+}
+v502_q_manage(){
+  local file choice
+  v502_pick 'ASSOCIATIONS MANUELLES' v416_q associations || return 0
+  file="$V502_SELECTED"
+  refresh_screen; ui_section 'ASSOCIATION QUIVER'
+  ui_print info "$file"
+  ui_item '1) Modifier la destination'; ui_item '2) Oublier l’association'; ui_item '0) Retour'
+  choice="$(read_key 'Votre choix : ')" || return 0
+  case "$choice" in
+    1) if v502_pick 'DESTINATION' v416_q destinations; then
+      if confirm "Associer $file → $V502_SELECTED ?"; then v416_q_action associate "$file" "$V502_SELECTED"; fi
+    fi;;
+    2) if confirm 'Oublier l’association ? Le raccourci existant est conservé.'; then v416_q_action forget "$file"; fi;;
+  esac
+}
+v502_q_menu(){
+  local choice
+  while :; do
+    refresh_screen; ui_section 'RACCOURCIS QUIVER'
+    ui_item '1) Systèmes détectés'
+    ui_item '2) Ajouter un système / associer un jeu'
+    ui_item '3) Jeux non associés'
+    ui_item '4) Gérer les associations'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v416_q_systems;;
+      2) v502_q_associate profiles;;
+      3) v502_q_associate unassigned;;
+      4) v502_q_manage;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+v502_arcade_cmd(){ python3 "$BLONDIN_V4_HELPERS/ordre-systemes-v4.py" --arcade-action "$@"; }
+v502_arcade_menu(){
+  local choice sys action
+  while :; do
+    refresh_screen; ui_section 'PERSONNALISER LE BLOC ARCADE'
+    ui_item '1) Voir le bloc configuré'
+    ui_item '2) Ajouter un système (en fin de bloc)'
+    ui_item '3) Retirer un système'
+    ui_item '4) Monter un système'
+    ui_item '5) Descendre un système'
+    ui_item '6) Rétablir les cinq systèmes d’origine'
+    ui_item '7) Prévisualiser / appliquer le bloc Arcade'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v502_pick 'ORDRE ARCADE CONFIGURÉ' v502_arcade_cmd list || true;;
+      2) if v502_pick 'AJOUTER AU BLOC ARCADE' v502_arcade_cmd available; then
+           if confirm "Ajouter $V502_SELECTED au bloc Arcade ?"; then v502_arcade_cmd add --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      3|4|5) case "$choice" in 3) action=remove;; 4) action=up;; 5) action=down;; esac
+         if v502_pick 'CHOISIR UN SYSTÈME ARCADE' v502_arcade_cmd list; then
+           if confirm "Modifier la position / appartenance de $V502_SELECTED ?"; then v502_arcade_cmd "$action" --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      6) if confirm 'Rétablir la composition Arcade d’origine ?'; then v502_arcade_cmd reset; pause; fi;;
+      7) blondin_v4_order_run arcade --preview && { if confirm 'Appliquer le bloc Arcade ?'; then blondin_v4_order_run arcade --apply; fi; }; pause;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+'''
+
+def v502_build(folder):
+    installer = build(folder)
+    manager=folder/'gestionnaire-batocera-v5.0.1.sh'
+    order=folder/'ordre-systemes-v4.py'
+    quiver=folder/'quiver-v416.py'
+    oldhash={p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (manager,order,quiver)}
+    s=order.read_text(encoding='utf-8')
+    s=v502_replace(s,"a = parser.parse_args()","parser.add_argument('--arcade-action', choices=('list','available','add','remove','up','down','reset'))\nparser.add_argument('--arcade-system')\nparser.add_argument('--arcade-position',type=int)\na = parser.parse_args()")
+    s=v502_replace(s,'def main():\n    if a.current:',V502_ORDER_FUNCS+'\ndef main():\n    global WANTED,LABELS\n    if a.arcade_action: return arcade_action()\n    if a.current:')
+    s=v502_replace(s,'    ids = [sid(s) for s in systems]','    WANTED=tuple(arcade_order())\n    LABELS=tuple((present[k].findtext("fullname") or k) if k in present else k for k in WANTED)\n    ids = [sid(s) for s in systems]')
+    if s.count('anchor+5')!=2: raise RuntimeError('Contrôle bloc Arcade inattendu')
+    s=s.replace('anchor+5','anchor+len(WANTED)').replace('APERÇU v4.0','APERÇU v5.0.2')
+    # Same config precedence as current ES; refuse an alternate primary rather than silently change the wrong file.
+    s=v502_replace(s,'    source = USER if USER.is_file() else BASE','    if (ES/"es_systems_custom.cfg").is_file(): raise ValueError("es_systems_custom.cfg actif : tri non appliqué pour protéger cette configuration.")\n    source = USER if USER.is_file() else BASE')
+    compile(s,str(order),'exec'); order.write_text(s,encoding='utf-8')
+    q=quiver.read_text(encoding='utf-8')
+    q=v502_replace(q,'def systems():','def legacy_systems():')
+    q=v502_replace(q,'def hint(p, known=()):','def auto_hint(p, known=()):')
+    q=v502_replace(q,'def config(s,enable):','def legacy_config(s,enable):')
+    # Keep previous implementation as reference; runtime resolves the new functions.
+    q=v502_replace(q,'def available(s,ss):','def hint(p,known=()): return manual_hint(p,known)\n\ndef available(s,ss):')
+    q=v502_replace(q,'def main():',V502_Q_FUNCS+'\ndef main():')
+    q=v502_replace(q,"    if cmd=='install':install();return","    if cmd=='is-profile':\n        sys.exit(0 if len(sys.argv)==3 and Path(sys.argv[2]).suffix.lower()=='.quiver' else 1)\n    if cmd=='install':install();return")
+    q=v502_replace(q,'    _,ss=systems()\n    if cmd in (','    _,ss=systems()\n    if manual_action(cmd,ss):return\n    if cmd in (')
+    q=q.replace("n.findtext('command','').strip().startswith(PREFIX)","wrapped(n.findtext('command','').strip())")
+    q=q.replace("ss[s][1].findtext('command','').strip().startswith(PREFIX)","wrapped(ss[s][1].findtext('command','').strip())")
+    # Keep metadata pointing at original Quiver media, not a nonexistent target media folder.
+    q=v502_replace(q,"                if p.is_absolute():\n                    try:f.text='./'+str(p.relative_to(Q))\n                    except ValueError:pass","                if not p.is_absolute(): f.text=str((Q/p).resolve())")
+    compile(q,str(quiver),'exec'); quiver.write_text(q,encoding='utf-8')
+    m=manager.read_text(encoding='utf-8')
+    menu=V502_MENU
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    manager.rename(folder/'gestionnaire-batocera-v5.0.2.sh')
+    inst=inst.replace('v5.0.1','v5.0.2')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}"
+    done
+    if ((offset>0)); then ui_item '8) Page précédente'; fi
+    if ((offset+7<n)); then ui_item '9) Page suivante'; fi
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 1
+    case "$choice" in
+      0|__ESC__) return 1;; q|Q) exit 0;;
+      8) ((offset>=7)) && ((offset-=7));;
+      9) ((offset+7<n)) && ((offset+=7));;
+      [1-7]) i=$((offset+choice-1)); if ((i<n)); then line="${entries[i]}"; V502_SELECTED="__V502_KEY__"; return 0; fi;;
     esac
   done
 }
@@ -9710,7 +9858,975 @@ def v502_build(folder):
     end=menu.index('  V502_SELECTED=',start)
     dollar=chr(36)
     menu=menu[:start]+'  n='+dollar+'{#entries[@]}\n'+menu[end:]
-    menu=menu.replace('__V502_ENTRY__',dollar+'{entries[i]}').replace('__V502_LABEL__',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    menu=menu.replace('${entries[i]}',dollar+'{entries[i]}').replace('${line#*',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'*}"; return 0; fi;;
+    esac
+  done
+}
+v502_q_associate(){
+  local mode="$1" file dest
+  v502_pick 'CHOISIR UN JEU QUIVER' v416_q "$mode" || return 0
+  file="$V502_SELECTED"
+  v502_pick 'CHOISIR LE SYSTÈME DE DESTINATION' v416_q destinations || return 0
+  dest="$V502_SELECTED"
+  if confirm "Associer et créer le raccourci : $file → $dest ?"; then
+    v416_q_action associate "$file" "$dest"
+  fi
+}
+v502_q_manage(){
+  local file choice
+  v502_pick 'ASSOCIATIONS MANUELLES' v416_q associations || return 0
+  file="$V502_SELECTED"
+  refresh_screen; ui_section 'ASSOCIATION QUIVER'
+  ui_print info "$file"
+  ui_item '1) Modifier la destination'; ui_item '2) Oublier l’association'; ui_item '0) Retour'
+  choice="$(read_key 'Votre choix : ')" || return 0
+  case "$choice" in
+    1) if v502_pick 'DESTINATION' v416_q destinations; then
+      if confirm "Associer $file → $V502_SELECTED ?"; then v416_q_action associate "$file" "$V502_SELECTED"; fi
+    fi;;
+    2) if confirm 'Oublier l’association ? Le raccourci existant est conservé.'; then v416_q_action forget "$file"; fi;;
+  esac
+}
+v502_q_menu(){
+  local choice
+  while :; do
+    refresh_screen; ui_section 'RACCOURCIS QUIVER'
+    ui_item '1) Systèmes détectés'
+    ui_item '2) Ajouter un système / associer un jeu'
+    ui_item '3) Jeux non associés'
+    ui_item '4) Gérer les associations'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v416_q_systems;;
+      2) v502_q_associate profiles;;
+      3) v502_q_associate unassigned;;
+      4) v502_q_manage;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+v502_arcade_cmd(){ python3 "$BLONDIN_V4_HELPERS/ordre-systemes-v4.py" --arcade-action "$@"; }
+v502_arcade_menu(){
+  local choice sys action
+  while :; do
+    refresh_screen; ui_section 'PERSONNALISER LE BLOC ARCADE'
+    ui_item '1) Voir le bloc configuré'
+    ui_item '2) Ajouter un système (en fin de bloc)'
+    ui_item '3) Retirer un système'
+    ui_item '4) Monter un système'
+    ui_item '5) Descendre un système'
+    ui_item '6) Rétablir les cinq systèmes d’origine'
+    ui_item '7) Prévisualiser / appliquer le bloc Arcade'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v502_pick 'ORDRE ARCADE CONFIGURÉ' v502_arcade_cmd list || true;;
+      2) if v502_pick 'AJOUTER AU BLOC ARCADE' v502_arcade_cmd available; then
+           if confirm "Ajouter $V502_SELECTED au bloc Arcade ?"; then v502_arcade_cmd add --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      3|4|5) case "$choice" in 3) action=remove;; 4) action=up;; 5) action=down;; esac
+         if v502_pick 'CHOISIR UN SYSTÈME ARCADE' v502_arcade_cmd list; then
+           if confirm "Modifier la position / appartenance de $V502_SELECTED ?"; then v502_arcade_cmd "$action" --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      6) if confirm 'Rétablir la composition Arcade d’origine ?'; then v502_arcade_cmd reset; pause; fi;;
+      7) blondin_v4_order_run arcade --preview && { if confirm 'Appliquer le bloc Arcade ?'; then blondin_v4_order_run arcade --apply; fi; }; pause;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+'''
+
+def v502_build(folder):
+    installer = build(folder)
+    manager=folder/'gestionnaire-batocera-v5.0.1.sh'
+    order=folder/'ordre-systemes-v4.py'
+    quiver=folder/'quiver-v416.py'
+    oldhash={p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (manager,order,quiver)}
+    s=order.read_text(encoding='utf-8')
+    s=v502_replace(s,"a = parser.parse_args()","parser.add_argument('--arcade-action', choices=('list','available','add','remove','up','down','reset'))\nparser.add_argument('--arcade-system')\nparser.add_argument('--arcade-position',type=int)\na = parser.parse_args()")
+    s=v502_replace(s,'def main():\n    if a.current:',V502_ORDER_FUNCS+'\ndef main():\n    global WANTED,LABELS\n    if a.arcade_action: return arcade_action()\n    if a.current:')
+    s=v502_replace(s,'    ids = [sid(s) for s in systems]','    WANTED=tuple(arcade_order())\n    LABELS=tuple((present[k].findtext("fullname") or k) if k in present else k for k in WANTED)\n    ids = [sid(s) for s in systems]')
+    if s.count('anchor+5')!=2: raise RuntimeError('Contrôle bloc Arcade inattendu')
+    s=s.replace('anchor+5','anchor+len(WANTED)').replace('APERÇU v4.0','APERÇU v5.0.2')
+    # Same config precedence as current ES; refuse an alternate primary rather than silently change the wrong file.
+    s=v502_replace(s,'    source = USER if USER.is_file() else BASE','    if (ES/"es_systems_custom.cfg").is_file(): raise ValueError("es_systems_custom.cfg actif : tri non appliqué pour protéger cette configuration.")\n    source = USER if USER.is_file() else BASE')
+    compile(s,str(order),'exec'); order.write_text(s,encoding='utf-8')
+    q=quiver.read_text(encoding='utf-8')
+    q=v502_replace(q,'def systems():','def legacy_systems():')
+    q=v502_replace(q,'def hint(p, known=()):','def auto_hint(p, known=()):')
+    q=v502_replace(q,'def config(s,enable):','def legacy_config(s,enable):')
+    # Keep previous implementation as reference; runtime resolves the new functions.
+    q=v502_replace(q,'def available(s,ss):','def hint(p,known=()): return manual_hint(p,known)\n\ndef available(s,ss):')
+    q=v502_replace(q,'def main():',V502_Q_FUNCS+'\ndef main():')
+    q=v502_replace(q,"    if cmd=='install':install();return","    if cmd=='is-profile':\n        sys.exit(0 if len(sys.argv)==3 and Path(sys.argv[2]).suffix.lower()=='.quiver' else 1)\n    if cmd=='install':install();return")
+    q=v502_replace(q,'    _,ss=systems()\n    if cmd in (','    _,ss=systems()\n    if manual_action(cmd,ss):return\n    if cmd in (')
+    q=q.replace("n.findtext('command','').strip().startswith(PREFIX)","wrapped(n.findtext('command','').strip())")
+    q=q.replace("ss[s][1].findtext('command','').strip().startswith(PREFIX)","wrapped(ss[s][1].findtext('command','').strip())")
+    # Keep metadata pointing at original Quiver media, not a nonexistent target media folder.
+    q=v502_replace(q,"                if p.is_absolute():\n                    try:f.text='./'+str(p.relative_to(Q))\n                    except ValueError:pass","                if not p.is_absolute(): f.text=str((Q/p).resolve())")
+    compile(q,str(quiver),'exec'); quiver.write_text(q,encoding='utf-8')
+    m=manager.read_text(encoding='utf-8')
+    menu=V502_MENU
+    start=menu.index('  n=$#')
+    end=menu.index('  V502_SELECTED=',start)
+    dollar=chr(36)
+    menu=menu[:start]+'  n='+dollar+'{#entries[@]}\n'+menu[end:]
+    menu=menu.replace('${entries[i]}',dollar+'{entries[i]}').replace('__V502_LABEL__',dollar+'{line#*$\'\\t\'}').replace('${line%%',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}"
+    done
+    if ((offset>0)); then ui_item '8) Page précédente'; fi
+    if ((offset+7<n)); then ui_item '9) Page suivante'; fi
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 1
+    case "$choice" in
+      0|__ESC__) return 1;; q|Q) exit 0;;
+      8) ((offset>=7)) && ((offset-=7));;
+      9) ((offset+7<n)) && ((offset+=7));;
+      [1-7]) i=$((offset+choice-1)); if ((i<n)); then line="${entries[i]}"; V502_SELECTED="__V502_KEY__"; return 0; fi;;
+    esac
+  done
+}
+v502_q_associate(){
+  local mode="$1" file dest
+  v502_pick 'CHOISIR UN JEU QUIVER' v416_q "$mode" || return 0
+  file="$V502_SELECTED"
+  v502_pick 'CHOISIR LE SYSTÈME DE DESTINATION' v416_q destinations || return 0
+  dest="$V502_SELECTED"
+  if confirm "Associer et créer le raccourci : $file → $dest ?"; then
+    v416_q_action associate "$file" "$dest"
+  fi
+}
+v502_q_manage(){
+  local file choice
+  v502_pick 'ASSOCIATIONS MANUELLES' v416_q associations || return 0
+  file="$V502_SELECTED"
+  refresh_screen; ui_section 'ASSOCIATION QUIVER'
+  ui_print info "$file"
+  ui_item '1) Modifier la destination'; ui_item '2) Oublier l’association'; ui_item '0) Retour'
+  choice="$(read_key 'Votre choix : ')" || return 0
+  case "$choice" in
+    1) if v502_pick 'DESTINATION' v416_q destinations; then
+      if confirm "Associer $file → $V502_SELECTED ?"; then v416_q_action associate "$file" "$V502_SELECTED"; fi
+    fi;;
+    2) if confirm 'Oublier l’association ? Le raccourci existant est conservé.'; then v416_q_action forget "$file"; fi;;
+  esac
+}
+v502_q_menu(){
+  local choice
+  while :; do
+    refresh_screen; ui_section 'RACCOURCIS QUIVER'
+    ui_item '1) Systèmes détectés'
+    ui_item '2) Ajouter un système / associer un jeu'
+    ui_item '3) Jeux non associés'
+    ui_item '4) Gérer les associations'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v416_q_systems;;
+      2) v502_q_associate profiles;;
+      3) v502_q_associate unassigned;;
+      4) v502_q_manage;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+v502_arcade_cmd(){ python3 "$BLONDIN_V4_HELPERS/ordre-systemes-v4.py" --arcade-action "$@"; }
+v502_arcade_menu(){
+  local choice sys action
+  while :; do
+    refresh_screen; ui_section 'PERSONNALISER LE BLOC ARCADE'
+    ui_item '1) Voir le bloc configuré'
+    ui_item '2) Ajouter un système (en fin de bloc)'
+    ui_item '3) Retirer un système'
+    ui_item '4) Monter un système'
+    ui_item '5) Descendre un système'
+    ui_item '6) Rétablir les cinq systèmes d’origine'
+    ui_item '7) Prévisualiser / appliquer le bloc Arcade'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v502_pick 'ORDRE ARCADE CONFIGURÉ' v502_arcade_cmd list || true;;
+      2) if v502_pick 'AJOUTER AU BLOC ARCADE' v502_arcade_cmd available; then
+           if confirm "Ajouter $V502_SELECTED au bloc Arcade ?"; then v502_arcade_cmd add --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      3|4|5) case "$choice" in 3) action=remove;; 4) action=up;; 5) action=down;; esac
+         if v502_pick 'CHOISIR UN SYSTÈME ARCADE' v502_arcade_cmd list; then
+           if confirm "Modifier la position / appartenance de $V502_SELECTED ?"; then v502_arcade_cmd "$action" --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      6) if confirm 'Rétablir la composition Arcade d’origine ?'; then v502_arcade_cmd reset; pause; fi;;
+      7) blondin_v4_order_run arcade --preview && { if confirm 'Appliquer le bloc Arcade ?'; then blondin_v4_order_run arcade --apply; fi; }; pause;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+'''
+
+def v502_build(folder):
+    installer = build(folder)
+    manager=folder/'gestionnaire-batocera-v5.0.1.sh'
+    order=folder/'ordre-systemes-v4.py'
+    quiver=folder/'quiver-v416.py'
+    oldhash={p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (manager,order,quiver)}
+    s=order.read_text(encoding='utf-8')
+    s=v502_replace(s,"a = parser.parse_args()","parser.add_argument('--arcade-action', choices=('list','available','add','remove','up','down','reset'))\nparser.add_argument('--arcade-system')\nparser.add_argument('--arcade-position',type=int)\na = parser.parse_args()")
+    s=v502_replace(s,'def main():\n    if a.current:',V502_ORDER_FUNCS+'\ndef main():\n    global WANTED,LABELS\n    if a.arcade_action: return arcade_action()\n    if a.current:')
+    s=v502_replace(s,'    ids = [sid(s) for s in systems]','    WANTED=tuple(arcade_order())\n    LABELS=tuple((present[k].findtext("fullname") or k) if k in present else k for k in WANTED)\n    ids = [sid(s) for s in systems]')
+    if s.count('anchor+5')!=2: raise RuntimeError('Contrôle bloc Arcade inattendu')
+    s=s.replace('anchor+5','anchor+len(WANTED)').replace('APERÇU v4.0','APERÇU v5.0.2')
+    # Same config precedence as current ES; refuse an alternate primary rather than silently change the wrong file.
+    s=v502_replace(s,'    source = USER if USER.is_file() else BASE','    if (ES/"es_systems_custom.cfg").is_file(): raise ValueError("es_systems_custom.cfg actif : tri non appliqué pour protéger cette configuration.")\n    source = USER if USER.is_file() else BASE')
+    compile(s,str(order),'exec'); order.write_text(s,encoding='utf-8')
+    q=quiver.read_text(encoding='utf-8')
+    q=v502_replace(q,'def systems():','def legacy_systems():')
+    q=v502_replace(q,'def hint(p, known=()):','def auto_hint(p, known=()):')
+    q=v502_replace(q,'def config(s,enable):','def legacy_config(s,enable):')
+    # Keep previous implementation as reference; runtime resolves the new functions.
+    q=v502_replace(q,'def available(s,ss):','def hint(p,known=()): return manual_hint(p,known)\n\ndef available(s,ss):')
+    q=v502_replace(q,'def main():',V502_Q_FUNCS+'\ndef main():')
+    q=v502_replace(q,"    if cmd=='install':install();return","    if cmd=='is-profile':\n        sys.exit(0 if len(sys.argv)==3 and Path(sys.argv[2]).suffix.lower()=='.quiver' else 1)\n    if cmd=='install':install();return")
+    q=v502_replace(q,'    _,ss=systems()\n    if cmd in (','    _,ss=systems()\n    if manual_action(cmd,ss):return\n    if cmd in (')
+    q=q.replace("n.findtext('command','').strip().startswith(PREFIX)","wrapped(n.findtext('command','').strip())")
+    q=q.replace("ss[s][1].findtext('command','').strip().startswith(PREFIX)","wrapped(ss[s][1].findtext('command','').strip())")
+    # Keep metadata pointing at original Quiver media, not a nonexistent target media folder.
+    q=v502_replace(q,"                if p.is_absolute():\n                    try:f.text='./'+str(p.relative_to(Q))\n                    except ValueError:pass","                if not p.is_absolute(): f.text=str((Q/p).resolve())")
+    compile(q,str(quiver),'exec'); quiver.write_text(q,encoding='utf-8')
+    m=manager.read_text(encoding='utf-8')
+    menu=V502_MENU
+    start=menu.index('  n=$#')
+    end=menu.index('  V502_SELECTED=',start)
+    dollar=chr(36)
+    menu=menu[:start]+'  n='+dollar+'{#entries[@]}\n'+menu[end:]
+    menu=menu.replace('${entries[i]}',dollar+'{entries[i]}').replace('${line#*',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'*}',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}"
+    done
+    if ((offset>0)); then ui_item '8) Page précédente'; fi
+    if ((offset+7<n)); then ui_item '9) Page suivante'; fi
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 1
+    case "$choice" in
+      0|__ESC__) return 1;; q|Q) exit 0;;
+      8) ((offset>=7)) && ((offset-=7));;
+      9) ((offset+7<n)) && ((offset+=7));;
+      [1-7]) i=$((offset+choice-1)); if ((i<n)); then line="${entries[i]}"; V502_SELECTED="${line%%"; return 0; fi;;
+    esac
+  done
+}
+v502_q_associate(){
+  local mode="$1" file dest
+  v502_pick 'CHOISIR UN JEU QUIVER' v416_q "$mode" || return 0
+  file="$V502_SELECTED"
+  v502_pick 'CHOISIR LE SYSTÈME DE DESTINATION' v416_q destinations || return 0
+  dest="$V502_SELECTED"
+  if confirm "Associer et créer le raccourci : $file → $dest ?"; then
+    v416_q_action associate "$file" "$dest"
+  fi
+}
+v502_q_manage(){
+  local file choice
+  v502_pick 'ASSOCIATIONS MANUELLES' v416_q associations || return 0
+  file="$V502_SELECTED"
+  refresh_screen; ui_section 'ASSOCIATION QUIVER'
+  ui_print info "$file"
+  ui_item '1) Modifier la destination'; ui_item '2) Oublier l’association'; ui_item '0) Retour'
+  choice="$(read_key 'Votre choix : ')" || return 0
+  case "$choice" in
+    1) if v502_pick 'DESTINATION' v416_q destinations; then
+      if confirm "Associer $file → $V502_SELECTED ?"; then v416_q_action associate "$file" "$V502_SELECTED"; fi
+    fi;;
+    2) if confirm 'Oublier l’association ? Le raccourci existant est conservé.'; then v416_q_action forget "$file"; fi;;
+  esac
+}
+v502_q_menu(){
+  local choice
+  while :; do
+    refresh_screen; ui_section 'RACCOURCIS QUIVER'
+    ui_item '1) Systèmes détectés'
+    ui_item '2) Ajouter un système / associer un jeu'
+    ui_item '3) Jeux non associés'
+    ui_item '4) Gérer les associations'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v416_q_systems;;
+      2) v502_q_associate profiles;;
+      3) v502_q_associate unassigned;;
+      4) v502_q_manage;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+v502_arcade_cmd(){ python3 "$BLONDIN_V4_HELPERS/ordre-systemes-v4.py" --arcade-action "$@"; }
+v502_arcade_menu(){
+  local choice sys action
+  while :; do
+    refresh_screen; ui_section 'PERSONNALISER LE BLOC ARCADE'
+    ui_item '1) Voir le bloc configuré'
+    ui_item '2) Ajouter un système (en fin de bloc)'
+    ui_item '3) Retirer un système'
+    ui_item '4) Monter un système'
+    ui_item '5) Descendre un système'
+    ui_item '6) Rétablir les cinq systèmes d’origine'
+    ui_item '7) Prévisualiser / appliquer le bloc Arcade'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v502_pick 'ORDRE ARCADE CONFIGURÉ' v502_arcade_cmd list || true;;
+      2) if v502_pick 'AJOUTER AU BLOC ARCADE' v502_arcade_cmd available; then
+           if confirm "Ajouter $V502_SELECTED au bloc Arcade ?"; then v502_arcade_cmd add --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      3|4|5) case "$choice" in 3) action=remove;; 4) action=up;; 5) action=down;; esac
+         if v502_pick 'CHOISIR UN SYSTÈME ARCADE' v502_arcade_cmd list; then
+           if confirm "Modifier la position / appartenance de $V502_SELECTED ?"; then v502_arcade_cmd "$action" --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      6) if confirm 'Rétablir la composition Arcade d’origine ?'; then v502_arcade_cmd reset; pause; fi;;
+      7) blondin_v4_order_run arcade --preview && { if confirm 'Appliquer le bloc Arcade ?'; then blondin_v4_order_run arcade --apply; fi; }; pause;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+'''
+
+def v502_build(folder):
+    installer = build(folder)
+    manager=folder/'gestionnaire-batocera-v5.0.1.sh'
+    order=folder/'ordre-systemes-v4.py'
+    quiver=folder/'quiver-v416.py'
+    oldhash={p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (manager,order,quiver)}
+    s=order.read_text(encoding='utf-8')
+    s=v502_replace(s,"a = parser.parse_args()","parser.add_argument('--arcade-action', choices=('list','available','add','remove','up','down','reset'))\nparser.add_argument('--arcade-system')\nparser.add_argument('--arcade-position',type=int)\na = parser.parse_args()")
+    s=v502_replace(s,'def main():\n    if a.current:',V502_ORDER_FUNCS+'\ndef main():\n    global WANTED,LABELS\n    if a.arcade_action: return arcade_action()\n    if a.current:')
+    s=v502_replace(s,'    ids = [sid(s) for s in systems]','    WANTED=tuple(arcade_order())\n    LABELS=tuple((present[k].findtext("fullname") or k) if k in present else k for k in WANTED)\n    ids = [sid(s) for s in systems]')
+    if s.count('anchor+5')!=2: raise RuntimeError('Contrôle bloc Arcade inattendu')
+    s=s.replace('anchor+5','anchor+len(WANTED)').replace('APERÇU v4.0','APERÇU v5.0.2')
+    # Same config precedence as current ES; refuse an alternate primary rather than silently change the wrong file.
+    s=v502_replace(s,'    source = USER if USER.is_file() else BASE','    if (ES/"es_systems_custom.cfg").is_file(): raise ValueError("es_systems_custom.cfg actif : tri non appliqué pour protéger cette configuration.")\n    source = USER if USER.is_file() else BASE')
+    compile(s,str(order),'exec'); order.write_text(s,encoding='utf-8')
+    q=quiver.read_text(encoding='utf-8')
+    q=v502_replace(q,'def systems():','def legacy_systems():')
+    q=v502_replace(q,'def hint(p, known=()):','def auto_hint(p, known=()):')
+    q=v502_replace(q,'def config(s,enable):','def legacy_config(s,enable):')
+    # Keep previous implementation as reference; runtime resolves the new functions.
+    q=v502_replace(q,'def available(s,ss):','def hint(p,known=()): return manual_hint(p,known)\n\ndef available(s,ss):')
+    q=v502_replace(q,'def main():',V502_Q_FUNCS+'\ndef main():')
+    q=v502_replace(q,"    if cmd=='install':install();return","    if cmd=='is-profile':\n        sys.exit(0 if len(sys.argv)==3 and Path(sys.argv[2]).suffix.lower()=='.quiver' else 1)\n    if cmd=='install':install();return")
+    q=v502_replace(q,'    _,ss=systems()\n    if cmd in (','    _,ss=systems()\n    if manual_action(cmd,ss):return\n    if cmd in (')
+    q=q.replace("n.findtext('command','').strip().startswith(PREFIX)","wrapped(n.findtext('command','').strip())")
+    q=q.replace("ss[s][1].findtext('command','').strip().startswith(PREFIX)","wrapped(ss[s][1].findtext('command','').strip())")
+    # Keep metadata pointing at original Quiver media, not a nonexistent target media folder.
+    q=v502_replace(q,"                if p.is_absolute():\n                    try:f.text='./'+str(p.relative_to(Q))\n                    except ValueError:pass","                if not p.is_absolute(): f.text=str((Q/p).resolve())")
+    compile(q,str(quiver),'exec'); quiver.write_text(q,encoding='utf-8')
+    m=manager.read_text(encoding='utf-8')
+    menu=V502_MENU
+    start=menu.index('  n=$#')
+    end=menu.index('  V502_SELECTED=',start)
+    dollar=chr(36)
+    menu=menu[:start]+'  n='+dollar+'{#entries[@]}\n'+menu[end:]
+    menu=menu.replace('${entries[i]}',dollar+'{entries[i]}').replace('${line#*',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'*}"; return 0; fi;;
+    esac
+  done
+}
+v502_q_associate(){
+  local mode="$1" file dest
+  v502_pick 'CHOISIR UN JEU QUIVER' v416_q "$mode" || return 0
+  file="$V502_SELECTED"
+  v502_pick 'CHOISIR LE SYSTÈME DE DESTINATION' v416_q destinations || return 0
+  dest="$V502_SELECTED"
+  if confirm "Associer et créer le raccourci : $file → $dest ?"; then
+    v416_q_action associate "$file" "$dest"
+  fi
+}
+v502_q_manage(){
+  local file choice
+  v502_pick 'ASSOCIATIONS MANUELLES' v416_q associations || return 0
+  file="$V502_SELECTED"
+  refresh_screen; ui_section 'ASSOCIATION QUIVER'
+  ui_print info "$file"
+  ui_item '1) Modifier la destination'; ui_item '2) Oublier l’association'; ui_item '0) Retour'
+  choice="$(read_key 'Votre choix : ')" || return 0
+  case "$choice" in
+    1) if v502_pick 'DESTINATION' v416_q destinations; then
+      if confirm "Associer $file → $V502_SELECTED ?"; then v416_q_action associate "$file" "$V502_SELECTED"; fi
+    fi;;
+    2) if confirm 'Oublier l’association ? Le raccourci existant est conservé.'; then v416_q_action forget "$file"; fi;;
+  esac
+}
+v502_q_menu(){
+  local choice
+  while :; do
+    refresh_screen; ui_section 'RACCOURCIS QUIVER'
+    ui_item '1) Systèmes détectés'
+    ui_item '2) Ajouter un système / associer un jeu'
+    ui_item '3) Jeux non associés'
+    ui_item '4) Gérer les associations'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v416_q_systems;;
+      2) v502_q_associate profiles;;
+      3) v502_q_associate unassigned;;
+      4) v502_q_manage;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+v502_arcade_cmd(){ python3 "$BLONDIN_V4_HELPERS/ordre-systemes-v4.py" --arcade-action "$@"; }
+v502_arcade_menu(){
+  local choice sys action
+  while :; do
+    refresh_screen; ui_section 'PERSONNALISER LE BLOC ARCADE'
+    ui_item '1) Voir le bloc configuré'
+    ui_item '2) Ajouter un système (en fin de bloc)'
+    ui_item '3) Retirer un système'
+    ui_item '4) Monter un système'
+    ui_item '5) Descendre un système'
+    ui_item '6) Rétablir les cinq systèmes d’origine'
+    ui_item '7) Prévisualiser / appliquer le bloc Arcade'
+    ui_item '0) Retour'; ui_item 'Q) Quitter'
+    choice="$(read_key 'Votre choix : ')" || return 0
+    case "$choice" in
+      1) v502_pick 'ORDRE ARCADE CONFIGURÉ' v502_arcade_cmd list || true;;
+      2) if v502_pick 'AJOUTER AU BLOC ARCADE' v502_arcade_cmd available; then
+           if confirm "Ajouter $V502_SELECTED au bloc Arcade ?"; then v502_arcade_cmd add --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      3|4|5) case "$choice" in 3) action=remove;; 4) action=up;; 5) action=down;; esac
+         if v502_pick 'CHOISIR UN SYSTÈME ARCADE' v502_arcade_cmd list; then
+           if confirm "Modifier la position / appartenance de $V502_SELECTED ?"; then v502_arcade_cmd "$action" --arcade-system "$V502_SELECTED"; pause; fi
+         fi;;
+      6) if confirm 'Rétablir la composition Arcade d’origine ?'; then v502_arcade_cmd reset; pause; fi;;
+      7) blondin_v4_order_run arcade --preview && { if confirm 'Appliquer le bloc Arcade ?'; then blondin_v4_order_run arcade --apply; fi; }; pause;;
+      0|__ESC__) return 0;; q|Q) exit 0;;
+    esac
+  done
+}
+'''
+
+def v502_build(folder):
+    installer = build(folder)
+    manager=folder/'gestionnaire-batocera-v5.0.1.sh'
+    order=folder/'ordre-systemes-v4.py'
+    quiver=folder/'quiver-v416.py'
+    oldhash={p:hashlib.sha256(p.read_bytes()).hexdigest() for p in (manager,order,quiver)}
+    s=order.read_text(encoding='utf-8')
+    s=v502_replace(s,"a = parser.parse_args()","parser.add_argument('--arcade-action', choices=('list','available','add','remove','up','down','reset'))\nparser.add_argument('--arcade-system')\nparser.add_argument('--arcade-position',type=int)\na = parser.parse_args()")
+    s=v502_replace(s,'def main():\n    if a.current:',V502_ORDER_FUNCS+'\ndef main():\n    global WANTED,LABELS\n    if a.arcade_action: return arcade_action()\n    if a.current:')
+    s=v502_replace(s,'    ids = [sid(s) for s in systems]','    WANTED=tuple(arcade_order())\n    LABELS=tuple((present[k].findtext("fullname") or k) if k in present else k for k in WANTED)\n    ids = [sid(s) for s in systems]')
+    if s.count('anchor+5')!=2: raise RuntimeError('Contrôle bloc Arcade inattendu')
+    s=s.replace('anchor+5','anchor+len(WANTED)').replace('APERÇU v4.0','APERÇU v5.0.2')
+    # Same config precedence as current ES; refuse an alternate primary rather than silently change the wrong file.
+    s=v502_replace(s,'    source = USER if USER.is_file() else BASE','    if (ES/"es_systems_custom.cfg").is_file(): raise ValueError("es_systems_custom.cfg actif : tri non appliqué pour protéger cette configuration.")\n    source = USER if USER.is_file() else BASE')
+    compile(s,str(order),'exec'); order.write_text(s,encoding='utf-8')
+    q=quiver.read_text(encoding='utf-8')
+    q=v502_replace(q,'def systems():','def legacy_systems():')
+    q=v502_replace(q,'def hint(p, known=()):','def auto_hint(p, known=()):')
+    q=v502_replace(q,'def config(s,enable):','def legacy_config(s,enable):')
+    # Keep previous implementation as reference; runtime resolves the new functions.
+    q=v502_replace(q,'def available(s,ss):','def hint(p,known=()): return manual_hint(p,known)\n\ndef available(s,ss):')
+    q=v502_replace(q,'def main():',V502_Q_FUNCS+'\ndef main():')
+    q=v502_replace(q,"    if cmd=='install':install();return","    if cmd=='is-profile':\n        sys.exit(0 if len(sys.argv)==3 and Path(sys.argv[2]).suffix.lower()=='.quiver' else 1)\n    if cmd=='install':install();return")
+    q=v502_replace(q,'    _,ss=systems()\n    if cmd in (','    _,ss=systems()\n    if manual_action(cmd,ss):return\n    if cmd in (')
+    q=q.replace("n.findtext('command','').strip().startswith(PREFIX)","wrapped(n.findtext('command','').strip())")
+    q=q.replace("ss[s][1].findtext('command','').strip().startswith(PREFIX)","wrapped(ss[s][1].findtext('command','').strip())")
+    # Keep metadata pointing at original Quiver media, not a nonexistent target media folder.
+    q=v502_replace(q,"                if p.is_absolute():\n                    try:f.text='./'+str(p.relative_to(Q))\n                    except ValueError:pass","                if not p.is_absolute(): f.text=str((Q/p).resolve())")
+    compile(q,str(quiver),'exec'); quiver.write_text(q,encoding='utf-8')
+    m=manager.read_text(encoding='utf-8')
+    menu=V502_MENU
+    start=menu.index('  n=$#')
+    end=menu.index('  V502_SELECTED=',start)
+    dollar=chr(36)
+    menu=menu[:start]+'  n='+dollar+'{#entries[@]}\n'+menu[end:]
+    menu=menu.replace('${entries[i]}',dollar+'{entries[i]}').replace('${line#*',dollar+'{line#*$\'\\t\'}').replace('${line%%',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}',dollar+'{line#*$\'\\t\'}').replace('__V502_KEY__',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'*}',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'}',dollar+'{line#*$\'\\t\'}').replace('${line%%',dollar+'{line%%$\'\\t\'*}')
+    m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
+    m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
+    m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
+    m=v502_replace(m,"         fi; pause ;;\n      0) return 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille","         fi; pause ;;\n      6) v502_arcade_menu ;;\n      0|__ESC__) return 0 ;;\n      q|Q) exit 0 ;;\n      *) ui_print warning 'Choix invalide.'; pause ;;\n    esac\n  done\n}\n\n\n\n# Sortie de veille")
+    m=m.replace('v5.0.1','v5.0.2 TEST').replace('V5.0.1','V5.0.2 TEST')
+    manager.write_text(m,encoding='utf-8')
+    subprocess.run(['bash','-n',str(manager)],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    for p,h in oldhash.items():
+        require(h in inst,'Empreinte absente : '+p.name)
+        inst=inst.replace(h,hashlib.sha256(p.read_bytes()).hexdigest())
+    # Preserve internal file paths from the original verified installer.
+    inst=inst.replace('v5.0.1 TEST','v5.0.2 TEST').replace('v5.0.1 installe','v5.0.2 TEST installe').replace('v5.0.1 :','v5.0.2 TEST :')
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    print('[OK] Modules Arcade et Quiver v5.0.2 TEST construits ; syntaxe contrôlée.')
+    return installer
+
+def main():
+    require(len(sys.argv)<=2 and (len(sys.argv)==1 or sys.argv[1]=='--check'),'Usage : python3 install-gestionnaire-v5.0.2-TEST-COMPLET.py [--check]')
+    check=len(sys.argv)==2
+    if not check:
+        require(os.geteuid()==0,'Connexion root requise')
+        osrel=Path('/etc/os-release').read_text()
+        require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
+    with tempfile.TemporaryDirectory(prefix='blondin-v502-test-') as d:
+        installer=v502_build(Path(d))
+        if check:
+            print('[OK] Vérification seule : aucun fichier persistant modifié.')
+            return
+        subprocess.run(['bash',str(installer)],check=True)
+    print('[OK] Gestionnaire v5.0.2 TEST installé sans redémarrage automatique.')
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
+\t'*}',dollar+'{line%%$\'\\t\'*}')
     m=v502_replace(m,'v416_q_systems(){',menu+'\nv416_q_systems(){')
     m=v502_replace(m,'2) v416_q_systems;; 3) v416_q_action verify;;','2) v502_q_menu;; 3) v416_q_action verify;;')
     m=v502_replace(m,"    ui_item '5) Restaurer l’ordre'\n","    ui_item '5) Restaurer l’ordre'\n    ui_item '6) Personnaliser le bloc Arcade'\n")
