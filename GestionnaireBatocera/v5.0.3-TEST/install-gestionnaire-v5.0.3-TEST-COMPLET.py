@@ -9843,8 +9843,24 @@ v503_order_preview(){
 }
 v503_arcade_position(){
   local action="$1" sys="$2" pos
-  v502_pick 'CHOISIR LA POSITION DANS LE BLOC ARCADE' v502_arcade_cmd "positions-$action" --arcade-system "$sys" || return 0
-  pos="$V502_SELECTED"
+  local data line label number
+  if ! data="$(v502_arcade_cmd "positions-$action" --arcade-system "$sys" 2>&1)"; then
+    refresh_screen; ui_section 'POSITION INDISPONIBLE'; printf '%s\n' "$data"; pause; return 0
+  fi
+  refresh_screen; ui_section 'CHOISIR LE NUMÉRO DE POSITION'
+  if [[ "${BLONDIN_PORTS_PAD:-0}" == 1 && -t 0 ]]; then
+    local -a items=()
+    while IFS=$'\t' read -r number label; do
+      [[ "$number" =~ ^[0-9]+$ ]] && items+=("$number" "$label" '' 'info')
+    done <<< "$data"
+    items+=(0 'Retour' '' 'info')
+    pos="$(python3 /userdata/system/blondin-v4/helpers/interface-v501.py navigate dialog "${items[@]}")" || return 0
+  else
+    printf '%s\n' "$data"
+    printf 'Numéro de position (0 = Retour) : '
+    IFS= read -r pos </dev/tty || return 0
+  fi
+  [[ "$pos" =~ ^[0-9]+$ && "$pos" != 0 ]] || return 0
   if confirm "Placer $sys en position $pos ?"; then
     v502_arcade_cmd "$action" --arcade-system "$sys" --arcade-position "$pos"; pause
   fi
