@@ -1152,7 +1152,7 @@ def bluetooth_batteries(run=None):
             except (OSError,subprocess.TimeoutExpired):return ''
     raw=ANSI.sub('',run('devices','Connected'))
     # Some builds concatenate several Device records on one line.
-    matches=list(re.finditer(r'\bDevice\s+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\b',raw))
+    matches=list(re.finditer(r'Device\s+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\b',raw))
     rows=[];seen=set()
     for match in matches:
         address=match[1];ident=battery_identity(address)
@@ -1229,7 +1229,7 @@ def v51_build(folder):
 def v51_test(ui):
     import runpy
     ns=runpy.run_path(str(ui))
-    first='D4:9E:48:13:FB:23';second='E4:17:D8:BC:D5:C9';third='AA:BB:CC:DD:EE:FF'
+    first='02:00:00:00:00:01';second='02:00:00:00:00:02';third='02:00:00:00:00:03'
     def run(*args):
         if args[0]=='devices':
             return 'Device '+first+' MX KEYS SDevice '+second+' 8BitDo Ultimate 2 Wireless\nDevice '+third+' Déconnecté\n'
@@ -1239,8 +1239,8 @@ def v51_test(ui):
             return 'Name: 8BitDo Ultimate 2 Wireless\nConnected: yes\nBattery Percentage: 0x01 (1)\n'
         return 'Name: Déconnecté\nConnected: no\nBattery Percentage: 0x50 (80)\n'
     bt=ns['bluetooth_batteries'](run)
-    require(bt==[('MX KEYS S',55,False,'d49e4813fb23'),('8BitDo Ultimate 2 Wireless',1,False,'e417d8bcd5c9')],'Détection Bluetooth invalide : '+repr(bt))
-    hid=[('Logitech MX Keys S',55,False,'d49e4813fb23'),('Logitech G502 X PLUS',79,False,''),('EasySMX',75,False,'')]
+    require(bt==[('MX KEYS S',55,False,'020000000001'),('8BitDo Ultimate 2 Wireless',1,False,'020000000002')],'Détection Bluetooth invalide : '+repr(bt))
+    hid=[('Logitech MX Keys S',55,False,'020000000001'),('Logitech G502 X PLUS',79,False,''),('EasySMX',75,False,'')]
     expected=[('8BitDo Ultimate 2 Wireless',1,False),('EasySMX',75,False),('Logitech G502 X PLUS',79,False),('Logitech MX Keys S',55,False)]
     require(ns['merge_batteries'](hid,bt)==expected,'Dédoublonnage HID / Bluetooth invalide')
     require(ns['merge_batteries'](hid,[])==sorted([row[:3] for row in hid],key=lambda row:row[0].casefold()),'Repli HID invalide')
