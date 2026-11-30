@@ -540,12 +540,12 @@ def native_info_peripherals(raw):
         if model:rows.append((*model,int(m[2])))
     return rows
 
-def supplement_native(rows,raw):
+def supplement_native(rows,raw,verbose=True):
     result=list(rows)
     for row in native_info_peripherals(raw):
         if not any(r[0]==row[0] and namekey(r[1])==namekey(row[1]) for r in result):
             result.append(row)
-            print("[OK] Repli batocera-info :",row[1],str(row[2])+" %")
+            if verbose:print("[OK] Repli batocera-info :",row[1],str(row[2])+" %")
     return result
 
 def controller_preview_rows(raw,sdl):
@@ -589,7 +589,7 @@ def theme_report():
 def preview4_test():
     sample="Battery: 85%\nLogitech G502 X PLUS: 85%\nLogitech MX Keys S: 50%\nOther: 90%\n"
     assert native_info_peripherals(sample)==[("mouse","Logitech G502 X PLUS",85),("keyboard","Logitech MX Keys S",50)]
-    assert supplement_native([("mouse","Logitech G502 X PLUS",83)],sample)==[("mouse","Logitech G502 X PLUS",83),("keyboard","Logitech MX Keys S",50)]
+    assert supplement_native([("mouse","Logitech G502 X PLUS",83)],sample,False)==[("mouse","Logitech G502 X PLUS",83),("keyboard","Logitech MX Keys S",50)]
     xml='<pads><pad device="/dev/input/event900" battery="67"/></pads>'
     assert [r[2] for r in controller_preview_rows(xml,"/dev/input/event900 0\n/dev/input/event901 1\n")]==[67,None]
     print("[OK] Tests PREVIEW 4 : repli batterie nommée, priorité native, contrôleurs et niveau inconnu.")
