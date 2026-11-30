@@ -1268,7 +1268,7 @@ def main():
     args=sys.argv[1:]
     if args and args[0]=="--proxy":return proxy(ORIGINAL,args[1:])
     if args==["--check"]:check11()
-    elif args==["--self-test"]:self_test();bolt_test();hid_test();preview4_test();preview5_test();test11()
+    elif args==["--self-test"]:self_test();bolt_test();hid_test();preview4_test();preview5_test();test11();test12()
     elif args==["--service-start"]:service_start()
     elif args==["--service-stop"]:service_stop()
     elif args in (["--status"],["--service-status"]):status()
@@ -1289,7 +1289,7 @@ def main():
     elif args==["--uninstall"]:uninstall11()
     elif args in ([],["--install"]):install11()
     elif args==["--install-couleurs"]:install11("couleurs")
-    else:raise RuntimeError("Options : --check, --install, --install-couleurs, --mode-natif, --mode-couleurs, --status, --uninstall")
+    else:raise RuntimeError("Options : --check, --install, --install-couleurs, --mode-natif, --mode-couleurs, --focus-on, --focus-off, --status, --uninstall")
     return 0
 
 if __name__ == "__main__":
