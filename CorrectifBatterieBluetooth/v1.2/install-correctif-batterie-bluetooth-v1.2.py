@@ -1,0 +1,1300 @@
+#!/usr/bin/env python3
+# Correctif Batterie Bluetooth - BLONDIN EDITION - V1.2
+# Batocera 44. Standalone, no extra packages, reversible bind mount.
+import os
+import re
+import sys
+import time
+import shutil
+import stat
+import tempfile
+import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
+import fcntl
+
+VERSION = "1.2"
+BASE = Path("/userdata/system/blondin-batterie-bluetooth")
+HELPER = BASE / "correctif.py"
+WRAPPER = BASE / "batocera-padsinfo"
+SERVICE = Path("/userdata/system/services/batterie_bluetooth_blondin")
+RUN = Path("/run/blondin-batterie-bluetooth")
+ORIGINAL = RUN / "batocera-padsinfo-original"
+BACKUP = BASE / "batocera-padsinfo-original"
+TARGET_FILE = BASE / "target"
+MARKER = "# BLONDIN BATTERIE BLUETOOTH V1.0"
+ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
+
+def read(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+def run(args, timeout=3):
+    try:
+        p = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout, env=dict(os.environ, LC_ALL="C"))
+        return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+def identity(text):
+    if re.fullmatch(r'(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}|[0-9a-fA-F]{12}',text or ''):
+        return re.sub(r'[^0-9a-fA-F]', '', text).lower()
+    return ""
+
+def namekey(name):
+    return " ".join(re.findall(r'\w+', name.casefold()))
+
+def connected_batteries(call=run):
+    deadline = time.monotonic() + 6
+    def bt(*args):
+        remain = deadline - time.monotonic()
+        return ANSI.sub("",call(["bluetoothctl", *args], min(2.5, remain))) if remain > 0 else ""
+    raw = bt("devices", "Connected")
+    devices = []
+    seen = set()
+    # Accept both normal and concatenated Device lines.
+    for m in re.finditer(r'Device\s+((?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2})\b',raw):
+        address = m[1]
+        ident = identity(address)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        data = bt("info",address)
+        if not re.search(r'(?m)^\s*Connected:\s*yes\s*$',data):
+            continue
+        pct = re.search(r'(?m)^\s*Battery Percentage:\s*(0[xX][0-9a-fA-F]+|[0-9]+)(?:\s*\(([0-9]+)\))?\s*%?\s*$',data)
+        label = re.search(r'(?m)^\s*Name:\s*(.+)$',data) or re.search(r'(?m)^\s*Alias:\s*(.+)$',data)
+        if not pct or not label:
+            continue
+        n = int(pct[1],16 if pct[1].lower().startswith("0x") else 10)
+        if not 0 <= n <= 100 or (pct[2] is not None and n != int(pct[2])):
+            continue
+        devices.append((ident,label[1].strip(),n))
+    return devices
+
+def sdl_inputs(raw, root=Path("/sys/class/input")):
+    pads = []
+    seen = set()
+    for line in raw.splitlines():
+        m = re.fullmatch(r'(/dev/input/event[0-9]+)\s+([0-9]+)',line.strip())
+        if not m or m[1] in seen:
+            continue
+        seen.add(m[1])
+        inp = root / Path(m[1]).name / "device"
+        name = read(inp / "name")
+        bus = read(inp / "id/bustype").lower()
+        ids = set()
+        ident = identity(read(inp / "uniq"))
+        if ident:
+            ids.add(ident)
+        # Input's HID ancestor may expose the MAC as HID_UNIQ.
+        try:
+            actual = inp.resolve()
+            for parent in (actual, *list(actual.parents)[:5]):
+                data = read(parent / "uevent")
+                for value in re.findall(r'(?m)^HID_UNIQ=(.*)$',data):
+                    ident = identity(value.strip())
+                    if ident:
+                        ids.add(ident)
+                if not bus:
+                    match = re.search(r'(?m)^HID_ID=([0-9A-Fa-f]{4}):',data)
+                    if match:
+                        bus = match[1].lower()
+        except OSError:
+            pass
+        # Never assign Bluetooth data to a USB/wired SDL input.
+        if bus in ("0005","5"):
+            pads.append(dict(device=m[1],id=m[2],name=name,ids=ids))
+    return pads
+
+def valid_battery(value):
+    return bool(re.fullmatch(r'[0-9]{1,3}',value or '')) and 0 <= int(value) <= 100
+
+def augment(native, pads, devices):
+    try:
+        root = ET.fromstring(native)
+    except (ET.ParseError,ValueError):
+        return native, []
+    if root.tag != "pads":
+        return native, []
+    changes = []
+    for pad in pads:
+        existing = [e for e in root.findall("pad") if e.get("device") == pad["device"]]
+        if any(valid_battery(e.get("battery")) for e in existing):
+            continue
+        candidates = [d for d in devices if d[0] in pad["ids"]]
+        if not candidates and not pad["ids"] and pad["name"]:
+            # Name fallback only for unique Bluetooth SDL input and device.
+            key = namekey(pad["name"])
+            if sum(namekey(p["name"]) == key for p in pads) == 1:
+                candidates = [d for d in devices if namekey(d[1]) == key]
+        if len(candidates) != 1:
+            continue
+        ident, name, pct = candidates[0]
+        if sum(ident in p["ids"] for p in pads) > 1:
+            continue
+        e = existing[0] if existing else ET.SubElement(root,"pad")
+        if not existing:
+            e.set("device",pad["device"])
+            e.set("name",pad["name"] or name)
+            e.set("id",pad["id"])
+        e.set("battery",str(pct))
+        # BlueZ Battery1 provides percentage, not charge status.
+        if not e.get("status"):
+            e.set("status","Unknown")
+        changes.append((pad["device"],pad["name"] or name,pct))
+    if not changes:
+        return native, []
+    if hasattr(ET,"indent"):
+        ET.indent(root,space="  ")
+    return '<?xml version="1.0"?>\n'+ET.tostring(root,encoding="unicode")+"\n",changes
+
+def proxy(original, args=()):
+    if args:
+        os.execv("/bin/sh",["/bin/sh",str(original),*args])
+    # Keep native output if supplementary detection fails.
+    p = subprocess.run(["/bin/sh",str(original)], stdout=subprocess.PIPE)
+    native = p.stdout.decode("utf-8","replace")
+    if p.returncode != 0:
+        sys.stdout.buffer.write(p.stdout)
+        return p.returncode
+    try:
+        pads = sdl_inputs(run(["sdl2-jstest","--infopath"]))
+        tree = ET.fromstring(native)
+        complete = {e.get("device") for e in tree.findall("pad") if valid_battery(e.get("battery"))}
+        if any(pad["device"] not in complete for pad in pads):
+            result,_ = augment(native,pads,connected_batteries())
+            sys.stdout.write(result)
+        else:
+            sys.stdout.buffer.write(p.stdout)
+    except Exception:
+        sys.stdout.buffer.write(p.stdout)
+    return 0
+
+def self_test():
+    native = '<?xml version="1.0"?>\n<pads><pad device="/dev/input/event14" id="1" name="Pro Controller" battery="50" status="Discharging"/></pads>\n'
+    ident = "020000000001"
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d)/"event12"/"device"
+        (path/"id").mkdir(parents=True)
+        (path/"id/bustype").write_text("0005\n")
+        (path/"name").write_text("8BitDo Ultimate 2 Wireless\n")
+        (path/"uniq").write_text("02:00:00:00:00:01\n")
+        pads = sdl_inputs("/dev/input/event12 0\n",Path(d))
+        assert len(pads) == 1 and pads[0]["ids"] == {ident}
+        (path/"id/bustype").write_text("0003\n")
+        assert not sdl_inputs("/dev/input/event12 0\n",Path(d))
+    def fake(args, timeout):
+        if args[1] == "devices":
+            return "Device 02:00:00:00:00:02 ClavierDevice 02:00:00:00:00:01 8BitDo\n"
+        if args[-1].endswith("01"):
+            return "Name: 8BitDo Ultimate 2 Wireless\nConnected: yes\nBattery Percentage: 0x4e (78)\n"
+        return "Name: Clavier\nConnected: no\nBattery Percentage: 0x37 (55)\n"
+    bt = connected_batteries(fake)
+    assert bt == [(ident,"8BitDo Ultimate 2 Wireless",78)]
+    result, changes = augment(native,pads,bt)
+    assert changes == [("/dev/input/event12","8BitDo Ultimate 2 Wireless",78)]
+    root = ET.fromstring(result)
+    assert root.find("pad").get("battery") == "50"
+    assert root.findall("pad")[1].get("battery") == "78"
+    assert root.findall("pad")[1].get("id") == "0"
+    assert augment(result,pads,bt) == (result,[])
+    assert augment(native,pads,[]) == (native,[])
+    assert augment(native,pads,[(ident,"Pad",0)])[1][0][2] == 0
+    assert augment(native,[dict(pads[0],ids={"020000000099"})],bt) == (native,[])
+    assert augment("invalid",pads,bt) == ("invalid",[])
+    assert augment(native,[dict(pads[0],ids=set())],bt)[1]
+    assert not augment(native,[dict(pads[0],ids=set()),dict(pads[0],device="/dev/input/event15",ids=set())],bt)[1]
+    print("[OK] Tests simulés : HID natif, Bluetooth 78 %, 0 %, SDL, doublons, USB et ambiguïtés.")
+
+def require_batocera():
+    if os.geteuid() != 0 or "batocera" not in read("/etc/os-release").lower() or not re.search(r'\b44\b',read("/etc/os-release")):
+        raise RuntimeError("Batocera 44 et SSH root requis.")
+    for cmd in ("batocera-padsinfo","batocera-services","sdl2-jstest","bluetoothctl","mount","umount"):
+        if not shutil.which(cmd):
+            raise RuntimeError("Commande absente : "+cmd)
+
+def target():
+    found = shutil.which("batocera-padsinfo")
+    if not found:
+        raise RuntimeError("batocera-padsinfo introuvable.")
+    return Path(found).resolve()
+
+def mounted(path):
+    # /usr/bin/... has no spaces on Batocera, but decode mountinfo anyway.
+    for line in read("/proc/self/mountinfo").splitlines():
+        fields = line.split()
+        if len(fields) > 4 and re.sub(r'\\([0-7]{3})',lambda m:chr(int(m[1],8)),fields[4]) == str(path):
+            return True
+    return False
+
+def ours(path):
+    try:
+        return mounted(path) and os.path.samefile(path,WRAPPER)
+    except OSError:
+        return False
+
+def execute(*args):
+    subprocess.run([str(a) for a in args],check=True)
+
+def native_file(path):
+    if ours(path):
+        if not ORIGINAL.is_file():
+            raise RuntimeError("Copie native introuvable.")
+        return ORIGINAL
+    if mounted(path):
+        raise RuntimeError("Montage tiers déjà présent ; aucun changement.")
+    return path
+
+def native_service_start():
+    path = Path(read(TARGET_FILE))
+    if path != target():
+        raise RuntimeError("Chemin système modifié ; réinstaller le correctif.")
+    RUN.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (RUN/"lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if ours(path):
+            print("[OK] Correctif déjà actif.")
+            return
+        original = native_file(path)
+        # Each boot captures the currently supplied native script, not an old copy.
+        if MARKER in read(original):
+            raise RuntimeError("Script natif inattendu.")
+        shutil.copy2(original,ORIGINAL)
+        try:
+            execute("mount","--bind",WRAPPER,path)
+            if not ours(path):
+                raise RuntimeError("Montage non vérifié.")
+        except Exception:
+            if ours(path):
+                execute("umount",path)
+            raise
+    print("[OK] Correctif actif (montage temporaire, système intact).")
+
+def native_service_stop():
+    if not TARGET_FILE.exists():
+        return
+    path = Path(read(TARGET_FILE))
+    RUN.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (RUN/"lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if ours(path):
+            execute("umount",path)
+        elif mounted(path):
+            raise RuntimeError("Montage tiers détecté : laissé intact.")
+    # Retain native runtime copy for any proxy already executing.
+    print("[OK] Script natif rétabli.")
+
+def service_start():
+    native_service_start()
+    if MODE_FILE.exists():overlay_start()
+
+def service_stop():
+    overlay_stop()
+    native_service_stop()
+
+def status():
+    path = target()
+    print("Correctif :", "ACTIF" if ours(path) else "INACTIF")
+    print("Cible :", path)
+    print("Mode :",display_mode())
+    print("Surcouche :", "ACTIVE" if overlay_pid() else "INACTIVE")
+    print("Focus automatique :", "DÉSACTIVÉ" if FOCUS_DISABLED.exists() else (focus_result() or "en attente"))
+    if SERVICE.exists():
+        print("Service :", SERVICE.name)
+
+def diagnostic():
+    self_test()
+    require_batocera()
+    path = target()
+    original = native_file(path)
+    native = run(["/bin/sh",str(original)])
+    if not native:
+        raise RuntimeError("Impossible de lire la sortie native.")
+    if ET.fromstring(native).tag != "pads":
+        raise RuntimeError("XML natif inattendu.")
+    pads = sdl_inputs(run(["sdl2-jstest","--infopath"]))
+    devices = connected_batteries()
+    result, changes = augment(native,pads,devices)
+    print("\n--- XML natif ---\n"+native)
+    print("--- XML proposé ---\n"+result)
+    for dev,name,pct in changes:
+        print("[OK] Complément Bluetooth :",name,dev,str(pct)+" %")
+    if not changes:
+        print("[INFO] Aucun complément : niveau déjà natif, manette absente ou correspondance non sûre.")
+        for p in pads:
+            print("  SDL Bluetooth :",p["device"],p["id"],p["name"])
+        for _,name,pct in devices:
+            print("  BlueZ :",name,str(pct)+" %")
+    print("[OK] Vérification seule : aucun fichier système modifié.")
+
+def install_native():
+    require_batocera()
+    self_test()
+    path = target()
+    if BASE.exists() or SERVICE.exists():
+        if read(TARGET_FILE) == str(path) and MARKER in read(WRAPPER) and MARKER in read(SERVICE) and HELPER.is_file():
+            service_start()
+            execute("batocera-services","enable",SERVICE.name)
+            print("[OK] Correctif déjà installé.")
+            return
+        raise RuntimeError("Installation ou fichiers préexistants inattendus ; aucun écrasement.")
+    original = native_file(path)
+    if not run(["/bin/sh",str(original)]):
+        raise RuntimeError("Script natif non exploitable.")
+    BASE.mkdir(mode=0o700,parents=True)
+    try:
+        shutil.copy2(original,BACKUP)
+        shutil.copy2(Path(__file__).resolve(),HELPER)
+        TARGET_FILE.write_text(str(path)+"\n")
+        WRAPPER.write_text("#!/bin/sh\n"+MARKER+"\nexec python3 '"+str(HELPER)+"' --proxy \"$@\"\n")
+        WRAPPER.chmod(0o755)
+        SERVICE.parent.mkdir(parents=True,exist_ok=True)
+        SERVICE.write_text("#!/bin/sh\n"+MARKER+"\ncase \"$1\" in\n start|stop|status) exec python3 '"+str(HELPER)+"' --service-\"$1\";;\n *) exit 1;;\nesac\n")
+        SERVICE.chmod(0o755)
+        service_start()
+        execute("batocera-services","enable",SERVICE.name)
+    except Exception:
+        if ours(path):
+            service_stop()
+        if SERVICE.exists() and MARKER in read(SERVICE):
+            execute("batocera-services","disable",SERVICE.name)
+            SERVICE.unlink()
+        shutil.rmtree(BASE)
+        raise
+    print("[OK] Composant natif du correctif installé et activé.")
+    print("Sauvegarde native :",BACKUP)
+    print("Aucun redémarrage automatique. Vérifier batocera-padsinfo puis EmulationStation.")
+
+def uninstall_native():
+    require_batocera()
+    if not BASE.exists() and not SERVICE.exists():
+        print("[OK] Correctif absent.")
+        return
+    if MARKER not in read(WRAPPER) or MARKER not in read(SERVICE):
+        raise RuntimeError("Fichiers non reconnus ; désinstallation annulée.")
+    service_stop()
+    execute("batocera-services","disable",SERVICE.name)
+    SERVICE.unlink()
+    shutil.rmtree(BASE)
+    print("[OK] Correctif désinstallé. Script système original rétabli.")
+
+
+# V1.1 : complément graphique Wayland.
+def graphical_env():
+    for comm in ("emulationstation","labwc"):
+        for p in Path("/proc").glob("[0-9]*"):
+            if read(p/"comm") != comm:
+                continue
+            try:
+                env = dict(x.split("=",1) for x in (p/"environ").read_bytes().decode(errors="replace").split("\0") if "=" in x)
+                for k in ("WAYLAND_DISPLAY","XDG_RUNTIME_DIR"):
+                    if env.get(k):
+                        os.environ[k]=env[k]
+                if all(os.environ.get(k) for k in ("WAYLAND_DISPLAY","XDG_RUNTIME_DIR")):
+                    break
+            except OSError:
+                pass
+        if all(os.environ.get(k) for k in ("WAYLAND_DISPLAY","XDG_RUNTIME_DIR")):
+            break
+    os.environ.setdefault("WAYLAND_DISPLAY","wayland-0")
+    os.environ.setdefault("XDG_RUNTIME_DIR","/var/run")
+    os.environ["GDK_BACKEND"]="wayland"
+
+def hid_peripherals(root=Path("/sys/class/power_supply"), inputs=Path("/sys/class/input")):
+    rows=[]
+    def properties(path):
+        return dict(line.split("=",1) for line in read(path).splitlines() if "=" in line)
+    known={"logitech g502 x plus":"mouse","g502 x plus":"mouse",
+           "logitech mx keys s":"keyboard","mx keys s":"keyboard"}
+    for p in sorted(root.glob("*")):
+        info=properties(p/"uevent")
+        def value(key,filename):
+            return info.get("POWER_SUPPLY_"+key,"").strip() or read(p/filename)
+        if value("TYPE","type").casefold()!="battery":
+            continue
+        if value("ONLINE","online")=="0" or value("PRESENT","present")=="0":
+            continue
+        scope=value("SCOPE","scope").casefold()
+        if scope=="system" or re.fullmatch(r"BAT[0-9]+",p.name,re.I):
+            continue
+        capacity=value("CAPACITY","capacity")
+        if not valid_battery(capacity):
+            continue
+        dev=(p/"device").resolve()
+        name=properties(dev/"uevent").get("HID_NAME","").strip() or value("MODEL_NAME","model_name")
+        if not name:continue
+        role=known.get(namekey(name))
+        # Explicit model identity takes priority over composite HID interfaces.
+        if role:
+            if not namekey(name).startswith("logitech "):name="Logitech "+name
+            rows.append((role,name,int(capacity)))
+            continue
+        roles=set()
+        for event in inputs.glob("event*"):
+            try:
+                node=event.resolve()
+                if dev not in node.parents:continue
+                out=run(["udevadm","info","--query=property","--path",str(node)],0.8)
+                if "ID_INPUT_KEYBOARD=1" in out.splitlines():roles.add("keyboard")
+                if "ID_INPUT_MOUSE=1" in out.splitlines():roles.add("mouse")
+            except OSError:continue
+        if len(roles)==1:
+            rows.append((next(iter(roles)),name,int(capacity)))
+        elif roles:print("[INFO] Rôle ambigu :",name)
+        else:print("[INFO] Batterie HID sans rôle clavier/souris confirmé :",name)
+    return rows
+
+def hid_test():
+    with tempfile.TemporaryDirectory() as d:
+        root=Path(d)
+        p=root/"hidpp_battery_0";p.mkdir()
+        (p/"uevent").write_text("POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_SCOPE=Device\nPOWER_SUPPLY_ONLINE=1\nPOWER_SUPPLY_CAPACITY=85\nPOWER_SUPPLY_MODEL_NAME=G502 X PLUS\n")
+        k=root/"hidpp_battery_1";k.mkdir()
+        (k/"uevent").write_text("POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_SCOPE=Device\nPOWER_SUPPLY_CAPACITY=50\nPOWER_SUPPLY_MODEL_NAME=MX Keys S\n")
+        b=root/"BAT0";b.mkdir()
+        (b/"uevent").write_text("POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_SCOPE=System\nPOWER_SUPPLY_CAPACITY=99\nPOWER_SUPPLY_MODEL_NAME=MX Keys S\n")
+        assert hid_peripherals(root,root/"inputs")==[("mouse","Logitech G502 X PLUS",85),("keyboard","Logitech MX Keys S",50)]
+        (p/"uevent").write_text("POWER_SUPPLY_TYPE=Battery\nPOWER_SUPPLY_ONLINE=0\nPOWER_SUPPLY_CAPACITY=85\nPOWER_SUPPLY_MODEL_NAME=G502 X PLUS\n")
+        assert hid_peripherals(root,root/"inputs")==[("keyboard","Logitech MX Keys S",50)]
+    print("[OK] Tests simulés HID : uevent seul, G502, MX Keys S, batterie interne et périphérique hors ligne.")
+
+
+# Read-only HID++ feature requests: ROOT/GetFeature, DeviceName/GetLength,
+# DeviceName/GetName and UnifiedBattery/GetStatus. No pairing or settings.
+# Protocol reference: https://github.com/svanlaere/mxkeys-cli
+def bolt_interfaces(root=Path("/sys/class/hidraw")):
+    found=[]
+    for p in sorted(root.glob("hidraw*")):
+        if not re.fullmatch(r"hidraw[0-9]+",p.name):continue
+        if "HID_ID=0003:0000046D:0000C548" not in read(p/"device/uevent").upper().splitlines():continue
+        try:d=(p/"device/report_descriptor").read_bytes()
+        except OSError:continue
+        if all(x in d for x in (b"\x06\x00\xff",b"\x85\x10",b"\x85\x11")):
+            found.append(Path("/dev")/p.name)
+    return found
+
+def bolt_query(fd,slot,feature,function,params=b"",timeout=1.5):
+    import select
+    # Application software ID 0x0B, distinct from kernel's ID.
+    header=bytes((0x11,slot,feature,(function<<4)|0x0b))
+    packet=(header+params).ljust(20,b"\0")
+    if len(packet)!=20:return None
+    end=time.monotonic()+timeout
+    try:
+        if os.write(fd,packet)!=20:return None
+        while time.monotonic()<end:
+            if not select.select([fd],[],[],max(0,end-time.monotonic()))[0]:return None
+            try:r=os.read(fd,64)
+            except BlockingIOError:continue
+            if len(r)<7 or r[0]!=0x11 or r[1]!=slot:continue
+            if r[2]==0xff and r[3]==feature and r[4]==header[3]:return None
+            if len(r)>=20 and r[:4]==header:return r[4:20]
+    except OSError:return None
+    return None
+
+def bolt_keyboard(exchange):
+    for slot in range(1,7):
+        name_index=exchange(slot,0,0,b"\x00\x05\x00")
+        if not name_index or not name_index[0]:continue
+        idx=name_index[0]
+        length=exchange(slot,idx,0)
+        if not length or not 1<=length[0]<=64:continue
+        size=length[0];buf=b""
+        while len(buf)<size:
+            chunk=exchange(slot,idx,1,bytes([len(buf)]))
+            if not chunk:break
+            buf+=chunk[:min(16,size-len(buf))]
+        if len(buf)!=size:continue
+        name=buf.decode("utf-8","replace").strip("\0 ")
+        if name.casefold()!="mx keys s":continue
+        feature=exchange(slot,0,0,b"\x10\x04\x00")
+        if not feature or not feature[0]:continue
+        status=exchange(slot,feature[0],1)
+        if not status or len(status)<3:continue
+        pct,level,state=status[:3]
+        # Zero is ambiguous if the device reports only a qualitative level.
+        if pct>100 or (pct==0 and level!=0) or state==4:continue
+        return name,pct
+    return None
+
+def bolt_peripherals():
+    rows=[]
+    for path in bolt_interfaces():
+        print("[INFO] Interface Bolt HID++ :",path)
+        try:
+            fd=os.open(path,os.O_RDWR|os.O_NONBLOCK|os.O_CLOEXEC)
+        except OSError as e:
+            print("[INFO] Bolt indisponible :",e);continue
+        try:
+            result=bolt_keyboard(lambda slot,feature,fn,params=b"":bolt_query(fd,slot,feature,fn,params))
+            if result:
+                rows.append(("keyboard","Logitech "+result[0],result[1]))
+                print("[OK] Lecture Bolt :",result[0],str(result[1])+" %")
+            else:print("[INFO] MX Keys S : aucune mesure HID++ valide ; réveiller le clavier puis réessayer.")
+        finally:os.close(fd)
+    return rows
+
+
+def native_info_peripherals(raw):
+    # Only explicitly identified peripherals, never the generic Battery line.
+    names={"logitech g502 x plus":("mouse","Logitech G502 X PLUS"),
+           "logitech mx keys s":("keyboard","Logitech MX Keys S")}
+    rows=[]
+    for line in ANSI.sub("",raw).splitlines():
+        m=re.fullmatch(r"\s*(.+?):\s*([0-9]{1,3})\s*%\s*",line)
+        if not m or not valid_battery(m[2]):continue
+        model=names.get(namekey(m[1]))
+        if model:rows.append((*model,int(m[2])))
+    return rows
+
+def supplement_native(rows,raw,verbose=True):
+    result=list(rows)
+    for row in native_info_peripherals(raw):
+        if not any(r[0]==row[0] and namekey(r[1])==namekey(row[1]) for r in result):
+            result.append(row)
+            if verbose:print("[OK] Repli batocera-info :",row[1],str(row[2])+" %")
+    return result
+
+def controller_preview_rows(raw,sdl):
+    # Include connected SDL controllers even when their battery is unknown.
+    pads={}
+    try:
+        tree=ET.fromstring(raw)
+        if tree.tag=="pads":
+            for e in tree.findall("pad"):
+                if valid_battery(e.get("battery")):
+                    pads[e.get("device")]=int(e.get("battery"))
+    except ET.ParseError:pass
+    rows=[];seen=set()
+    for line in sdl.splitlines():
+        m=re.fullmatch(r"(/dev/input/event[0-9]+)\s+([0-9]+)",line.strip())
+        if not m or m[1] in seen:continue
+        seen.add(m[1])
+        name=read(Path("/sys/class/input")/Path(m[1]).name/"device/name")
+        rows.append(("gamepad",name or "Manette",pads.get(m[1])))
+    return rows
+
+def theme_report():
+    base=Path("/userdata/themes/Fanartstar-custom")
+    print("\n--- Indicateurs natifs du thème Fanartstar-custom ---")
+    if not base.is_dir():
+        print("[INFO] Thème non trouvé :",base);return
+    matches=0
+    for p in sorted(base.rglob("*.xml")):
+        try:
+            if p.stat().st_size>2_000_000:continue
+            data=p.read_text(encoding="utf-8",errors="replace")
+        except OSError:continue
+        for match in re.finditer(r"<controllerActivity\b[^>]*>[\s\S]*?</controllerActivity\s*>",data):
+            matches+=1
+            if matches<=25:
+                print(str(p.relative_to(base))+":")
+                print(match[0][:1800])
+    if not matches:print("[INFO] Aucun bloc controllerActivity explicite : valeurs par défaut ou thème inclus à examiner.")
+    print("[INFO] Lecture seule ; aucun XML du thème modifié.")
+
+def preview4_test():
+    sample="Battery: 85%\nLogitech G502 X PLUS: 85%\nLogitech MX Keys S: 50%\nOther: 90%\n"
+    assert native_info_peripherals(sample)==[("mouse","Logitech G502 X PLUS",85),("keyboard","Logitech MX Keys S",50)]
+    assert supplement_native([("mouse","Logitech G502 X PLUS",83)],sample,False)==[("mouse","Logitech G502 X PLUS",83),("keyboard","Logitech MX Keys S",50)]
+    xml='<pads><pad device="/dev/input/event900" battery="67"/></pads>'
+    assert [r[2] for r in controller_preview_rows(xml,"/dev/input/event900 0\n/dev/input/event901 1\n")]==[67,None]
+    print("[OK] Tests PREVIEW 4 : repli batterie nommée, priorité native, contrôleurs et niveau inconnu.")
+
+
+
+def peripheral_rows():
+    rows=hid_peripherals()
+    if not any(role=='mouse' and namekey(name)=='logitech g502 x plus' for role,name,pct in rows):
+        rows=supplement_native(rows,run(['batocera-info'],15))
+    # Do not query Bolt if a native battery for the MX Keys S exists.
+    if not any(role=="keyboard" and namekey(name) in ("mx keys s","logitech mx keys s") for role,name,pct in rows):
+        rows.extend(bolt_peripherals())
+    return sorted(rows,key=lambda row:(row[0]!='keyboard',row[1].casefold()))
+
+def bolt_test():
+    def fake(slot,feature,fn,params=b""):
+        if slot!=2:return None
+        if feature==0 and fn==0 and params==b"\x00\x05\x00":return bytes([7])
+        if feature==7 and fn==0:return bytes([9])
+        if feature==7 and fn==1:return b"MX Keys S".ljust(16,b"\0")
+        if feature==0 and fn==0 and params==b"\x10\x04\x00":return bytes([12])
+        if feature==12 and fn==1:return bytes([55,4,0,0])
+        return None
+    assert bolt_keyboard(fake)==("MX Keys S",55)
+    assert bolt_keyboard(lambda *args:None) is None
+    assert bolt_keyboard(lambda slot,feature,fn,params=b"": b"Other Pad".ljust(16,b"\0") if feature==7 and fn==1 else fake(slot,feature,fn,params)) is None
+    print("[OK] Tests simulés Bolt : identification exacte du clavier, batterie et absence de réponse.")
+
+
+def es_active(appid):
+    try:
+        p=subprocess.run(["wlrctl","toplevel","find","app_id:"+appid,"state:active"],
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=0.8)
+        return p.returncode==0
+    except (OSError,subprocess.TimeoutExpired):
+        return False
+
+def layer_setup():
+    import ctypes as c
+    graphical_env()
+    # Use native GTK3/Layer Shell, no dependency on PyGObject or apt.
+    P=c.c_void_p; I=c.c_int; D=c.c_double; S=c.c_char_p
+    gtk=c.CDLL("libgtk-3.so.0"); gdk=c.CDLL("libgdk-3.so.0")
+    layer=c.CDLL("libgtk-layer-shell.so.0"); cairo=c.CDLL("libcairo.so.2")
+    glib=c.CDLL("libglib-2.0.so.0"); gobject=c.CDLL("libgobject-2.0.so.0")
+    def sig(lib,name,restype,*args):
+        f=getattr(lib,name);f.restype=restype;f.argtypes=list(args);return f
+    class Rect(c.Structure):
+        _fields_=[("x",I),("y",I),("width",I),("height",I)]
+    init=sig(gtk,"gtk_init_check",I,P,P)
+    if not init(None,None):
+        raise RuntimeError("GTK ne peut pas ouvrir la session Wayland.")
+    if not sig(layer,"gtk_layer_is_supported",I)():
+        raise RuntimeError("Layer Shell non pris en charge par le compositeur.")
+    display=sig(gdk,"gdk_display_get_default",P)()
+    count=sig(gdk,"gdk_display_get_n_monitors",I,P)(display)
+    get_monitor=sig(gdk,"gdk_display_get_monitor",P,P,I)
+    geometry=sig(gdk,"gdk_monitor_get_geometry",None,P,c.POINTER(Rect))
+    monitors=[]
+    for i in range(count):
+        monitor=get_monitor(display,i);rect=Rect();geometry(monitor,c.byref(rect))
+        monitors.append((i,monitor,rect))
+        print("  Écran",i,":",str(rect.width)+"x"+str(rect.height),"position",rect.x,rect.y)
+    # Require all safety primitives before mapping any surface.
+    sig(layer,"gtk_layer_set_keyboard_mode",None,P,I)
+    sig(gtk,"gtk_widget_input_shape_combine_region",None,P,P)
+    sig(gdk,"gdk_window_set_pass_through",None,P,I)
+    sig(cairo,"cairo_region_create",P)
+    return c,gtk,gdk,layer,cairo,glib,gobject,sig,monitors
+
+
+THEME_FILE=Path("/userdata/themes/Fanartstar-custom/screen.xml")
+THEME_BACKUP=Path("/userdata/system/blondin-batterie-preview5/screen.xml.original")
+OLD_THEME={"pos":"0.004 0.975","size":"0.065 0.016","itemSpacing":"0.003"}
+NEW_THEME={"pos":"0.004 0.968","size":"0.090 0.023","itemSpacing":"0.003"}
+
+def theme_block(data):
+    ET.fromstring(data)
+    blocks=list(re.finditer(rb'<controllerActivity\b[^>]*>[\s\S]*?</controllerActivity\s*>',data))
+    if len(blocks)!=1:
+        raise RuntimeError("Un seul bloc controllerActivity est attendu dans screen.xml.")
+    match=blocks[0]
+    elem=ET.fromstring(match[0])
+    if elem.get("name")!="controllerActivity":
+        raise RuntimeError("Nom du bloc inattendu.")
+    values={}
+    for key in OLD_THEME:
+        fields=elem.findall(key)
+        if len(fields)!=1:raise RuntimeError("Champ absent ou dupliqué : "+key)
+        values[key]=" ".join((fields[0].text or "").split())
+    return match,values
+
+def resized_theme(data):
+    match,values=theme_block(data)
+    if values!=OLD_THEME:
+        raise RuntimeError("Paramètres du thème différents des valeurs validées : "+repr(values))
+    block=match[0]
+    for key in ("pos","size"):
+        pattern=rb"(<"+key.encode()+rb">\s*)[^<]*?(\s*</"+key.encode()+rb">)"
+        block,n=re.subn(pattern,lambda m:m[1]+NEW_THEME[key].encode()+m[2],block)
+        if n!=1:raise RuntimeError("Modification ambiguë : "+key)
+    result=data[:match.start()]+block+data[match.end():]
+    if theme_block(result)[1]!=NEW_THEME:raise RuntimeError("Validation XML impossible.")
+    return result
+
+def atomic_theme_write(path,data):
+    if path.is_symlink() or not path.is_file():raise RuntimeError("Fichier du thème non standard.")
+    fd,tmp=tempfile.mkstemp(prefix=".blondin-preview5-",dir=str(path.parent))
+    try:
+        with os.fdopen(fd,"wb") as stream:
+            stream.write(data);stream.flush();os.fsync(stream.fileno())
+        shutil.copystat(path,tmp)
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+def apply_theme():
+    require_batocera()
+    if THEME_FILE.is_symlink():raise RuntimeError("Lien symbolique refusé.")
+    data=THEME_FILE.read_bytes()
+    if THEME_BACKUP.exists():
+        original=THEME_BACKUP.read_bytes()
+        patched=resized_theme(original)
+        if data==patched:
+            print("[OK] Agrandissement déjà appliqué.");return
+        if data!=original:raise RuntimeError("Le thème a changé depuis la sauvegarde ; aucune modification.")
+    else:
+        original=data;patched=resized_theme(original)
+        THEME_BACKUP.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with THEME_BACKUP.open("xb") as backup:
+            backup.write(original);backup.flush();os.fsync(backup.fileno())
+    atomic_theme_write(THEME_FILE,patched)
+    print("[OK] Indicateurs natifs agrandis. Sauvegarde :",THEME_BACKUP)
+    print("[INFO] Redémarrer EmulationStation manuellement, sans jeu en cours.")
+
+def restore_theme():
+    require_batocera()
+    if not THEME_BACKUP.is_file():raise RuntimeError("Sauvegarde introuvable.")
+    original=THEME_BACKUP.read_bytes()
+    data=THEME_FILE.read_bytes()
+    if data==original:
+        print("[OK] Thème déjà d'origine.");return
+    if data!=resized_theme(original):
+        raise RuntimeError("Le thème a changé depuis le correctif ; restauration automatique refusée. Sauvegarde : "+str(THEME_BACKUP))
+    atomic_theme_write(THEME_FILE,original)
+    print("[OK] Thème restauré à l'identique. Redémarrer EmulationStation manuellement.")
+
+def theme5_check():
+    data=THEME_FILE.read_bytes()
+    _,values=theme_block(data)
+    if values==OLD_THEME:
+        resized_theme(data)
+        print("[OK] screen.xml compatible avec l'agrandissement prévu.")
+    elif values==NEW_THEME and THEME_BACKUP.is_file() and data==resized_theme(THEME_BACKUP.read_bytes()):
+        print("[OK] Agrandissement déjà appliqué, sauvegarde vérifiée.")
+    else:raise RuntimeError("Configuration du thème inattendue : "+repr(values))
+
+def native_end(width,height,pads):
+    # Approximation of the native width: square icon, spacing, text and spacing.
+    # SDL devices may differ from ES player assignments; manual --left overrides.
+    size=height*0.023
+    gap=width*0.003
+    total=width*0.004
+    for role,name,pct in pads:
+        total+=size+gap
+        if pct is not None:
+            total+=len(str(pct)+"% ")*size*0.70*0.58+gap
+        else:
+            # Reserve room if SDL reports a level not exposed by padsinfo.
+            total+=4*size*0.70*0.58+gap
+    return round(total+4)
+
+def preview5_test():
+    sample=b'<theme><view name="screen"><controllerActivity name="controllerActivity"><pos>0.004 0.975</pos><size>0.065 0.016</size><itemSpacing>0.003</itemSpacing><color>FFFFFF90</color></controllerActivity></view></theme>'
+    new=resized_theme(sample)
+    assert theme_block(new)[1]==NEW_THEME
+    assert new.replace(b"0.004 0.968",b"0.004 0.975").replace(b"0.090 0.023",b"0.065 0.016")==sample
+    try:resized_theme(new)
+    except RuntimeError:pass
+    else:raise AssertionError("Double modification non refusée")
+    assert native_end(3440,1440,[("gamepad","A",50),("gamepad","B",57)])>native_end(3440,1440,[])
+    print("[OK] Tests PREVIEW 5 : modification XML ciblée, refus double modification et placement.")
+
+
+
+# V1.1: one service, optional fully colored row, native mode by default.
+MODE_FILE=BASE/"display-mode"
+PID_FILE=RUN/"overlay.pid"
+OVERLAY_LOG=BASE/"overlay.log"
+def display_mode():
+    return "couleurs" if read(MODE_FILE)=="couleurs" else "natif"
+
+def theme_variant(original,mode):
+    result=resized_theme(original)
+    if mode=="natif":return result
+    match,_=theme_block(result)
+    block=match[0]
+    if re.search(rb"<visible\b",block):
+        raise RuntimeError("Visibilité du thème déjà personnalisée.")
+    block=block.replace(b"</controllerActivity>",b"<visible>false</visible>\n</controllerActivity>")
+    output=result[:match.start()]+block+result[match.end():]
+    ET.fromstring(output)
+    return output
+
+def theme_original():
+    data=THEME_FILE.read_bytes()
+    if THEME_BACKUP.is_file():
+        original=THEME_BACKUP.read_bytes()
+        if data not in (original,theme_variant(original,"natif"),theme_variant(original,"couleurs")):
+            raise RuntimeError("Le thème a changé depuis sa sauvegarde ; modification refusée.")
+        return original
+    resized_theme(data)
+    return data
+
+def set_theme_mode(mode):
+    original=theme_original()
+    if not THEME_BACKUP.exists():
+        THEME_BACKUP.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with THEME_BACKUP.open("xb") as backup:
+            backup.write(original);backup.flush();os.fsync(backup.fileno())
+    desired=theme_variant(original,mode)
+    if THEME_FILE.read_bytes()!=desired:atomic_theme_write(THEME_FILE,desired)
+
+def restore_theme11():
+    if THEME_BACKUP.is_file():
+        original=theme_original()
+        if THEME_FILE.read_bytes()!=original:atomic_theme_write(THEME_FILE,original)
+        print("[OK] Thème original restauré.")
+
+def overlay_pid():
+    try:
+        pid=int(read(PID_FILE))
+        args=Path("/proc")/str(pid)/"cmdline"
+        parts=args.read_bytes().split(b"\0")
+        if str(HELPER).encode() in parts and b"--overlay-worker" in parts:
+            return pid
+    except (OSError,ValueError):pass
+    return None
+
+def overlay_start():
+    RUN.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (RUN/"overlay.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if overlay_pid():return
+        with OVERLAY_LOG.open("w") as log:
+            p=subprocess.Popen([sys.executable,str(HELPER),"--overlay-worker"],
+                stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True)
+        PID_FILE.write_text(str(p.pid))
+    print("[OK] Surcouche lancée, attente d'EmulationStation.")
+
+def overlay_stop():
+    import signal
+    RUN.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (RUN/"overlay.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        pid=overlay_pid()
+        if pid:
+            try:os.killpg(pid,signal.SIGTERM)
+            except ProcessLookupError:pass
+            for _ in range(30):
+                if not overlay_pid():break
+                time.sleep(0.1)
+            if overlay_pid()==pid:
+                try:os.killpg(pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+        PID_FILE.unlink(missing_ok=True)
+
+
+# V1.2 : correction du focus une seule fois par démarrage.
+FOCUS_STAMP=RUN/"focus-boot"
+FOCUS_DISABLED=BASE/"focus-disabled"
+BOOT_LIMIT=180
+FOCUS_SETTLE=8
+def boot_id():
+    return read("/proc/sys/kernel/random/boot_id")
+
+def uptime():
+    try:return float(read("/proc/uptime").split()[0])
+    except (ValueError,IndexError):return float("inf")
+
+def focus_result():
+    bid=boot_id()
+    data=read(FOCUS_STAMP).split(" ",1)
+    return data[1] if bid and len(data)==2 and data[0]==bid else ""
+
+def record_focus(reason):
+    # Serialized with other calls, no repeat for the same boot ID.
+    bid=boot_id()
+    if not bid:return False
+    RUN.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with (RUN/"focus.lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if focus_result():return False
+        FOCUS_STAMP.write_text(bid+" "+reason+"\n")
+    return True
+
+def focus_window_policy(raw):
+    # Fail closed: only the known ES and backglass windows may exist.
+    # An unrecognized window, even inactive, means no focus request.
+    ids=[]
+    for line in raw.splitlines():
+        if not line.strip():continue
+        m=re.fullmatch(r"([^:\s]+):\s*(.*)",line.strip())
+        if not m:return "foreign"
+        app,title=m[1],m[2].strip()
+        if app=="emulationstation" and title=="EmulationStation":
+            ids.append(app)
+        elif app=="batocera-backglass-window" and title=="backglass":
+            ids.append(app)
+        else:return "foreign"
+    if ids.count("emulationstation")>1:return "foreign"
+    return "ready" if ids.count("emulationstation")==1 else "wait"
+
+def boot_focus():
+    if FOCUS_DISABLED.exists() or focus_result():return
+    stable_since=None;previous=None
+    while uptime()<BOOT_LIMIT and not FOCUS_DISABLED.exists() and not focus_result():
+        graphical_env()
+        raw=run(["wlrctl","toplevel","list"],2)
+        policy=focus_window_policy(raw)
+        if policy=="foreign":
+            if record_focus("ignoré : autre fenêtre détectée"):
+                print("[FOCUS] Autre fenêtre ouverte ; aucune intervention.",flush=True)
+            return
+        if policy!="ready":
+            stable_since=None;previous=None
+        elif raw!=previous or stable_since is None:
+            previous=raw;stable_since=time.monotonic()
+        elif time.monotonic()-stable_since>=FOCUS_SETTLE:
+            # Final recheck before issuing the only permitted focus request.
+            if es_active("emulationstation"):
+                if record_focus("déjà actif"):
+                    print("[FOCUS] EmulationStation possède déjà le focus.",flush=True)
+                return
+            raw2=run(["wlrctl","toplevel","list"],2)
+            if raw2!=raw or focus_window_policy(raw2)!="ready":
+                stable_since=None;previous=None;continue
+            if FOCUS_DISABLED.exists() or uptime()>=BOOT_LIMIT:return
+            if not record_focus("tentative unique"):return
+            try:
+                p=subprocess.run(["wlrctl","toplevel","focus","app_id:emulationstation","title:EmulationStation"],
+                    stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=2)
+                time.sleep(.5)
+                ok=p.returncode==0 and es_active("emulationstation")
+                print("[FOCUS] "+("EmulationStation activée." if ok else "Focus non confirmé ; aucune nouvelle tentative."),flush=True)
+            except (OSError,subprocess.TimeoutExpired):
+                print("[FOCUS] Commande indisponible ; aucune nouvelle tentative.",flush=True)
+            return
+        time.sleep(2)
+    if not FOCUS_DISABLED.exists() and record_focus("ignoré : délai de démarrage dépassé"):
+        print("[FOCUS] Fenêtre de démarrage dépassée ; aucune intervention.",flush=True)
+
+def test12():
+    assert focus_window_policy("batocera-backglass-window: backglass\nemulationstation: EmulationStation\n")=="ready"
+    assert focus_window_policy("emulationstation: EmulationStation\n")=="ready"
+    assert focus_window_policy("batocera-backglass-window: backglass\n")=="wait"
+    assert focus_window_policy("")=="wait"
+    assert focus_window_policy("emulationstation: EmulationStation\nfirefox: Firefox\n")=="foreign"
+    assert focus_window_policy("emulationstation: EmulationStation\nretroarch: RetroArch\n")=="foreign"
+    assert focus_window_policy("unexpected output")=="foreign"
+    assert focus_window_policy("emulationstation: EmulationStation\nemulationstation: EmulationStation\n")=="foreign"
+    print("[OK] Tests V1.2 : fenêtres autorisées, refus Firefox/émulateur et ambiguïtés.")
+
+
+def overlay_worker():
+    boot_focus()
+    # Retry if compositor/ES has not yet started or after a session change.
+    while True:
+        graphical_env()
+        if es_active("emulationstation"):
+            p=subprocess.run([sys.executable,str(HELPER),"--preview-overlay",
+                "--app-id","emulationstation","--continuous","--mode",display_mode()])
+            print("[INFO] Surcouche terminée :",p.returncode,flush=True)
+        time.sleep(3)
+
+def check11():
+    require_batocera()
+    self_test();bolt_test();hid_test();preview4_test();preview5_test();test11();test12()
+    theme_original()
+    graphical_env()
+    layer_setup()
+    print("[OK] Thème compatible, bibliothèques graphiques disponibles.")
+    for role,name,pct in peripheral_rows():
+        print("[OK]",role,name,str(pct)+" %")
+    print("[INFO] Aucun changement persistant.")
+
+def test11():
+    sample=b'<theme><view name="screen"><controllerActivity name="controllerActivity"><pos>0.004 0.975</pos><size>0.065 0.016</size><itemSpacing>0.003</itemSpacing></controllerActivity></view></theme>'
+    assert ET.fromstring(theme_variant(sample,"couleurs")).find(".//visible").text=="false"
+    assert ET.fromstring(theme_variant(sample,"natif")).find(".//visible") is None
+    assert battery_rgb(20)==(1.,.28,.28) and battery_rgb(21)==(1.,.65,.18)
+    assert battery_rgb(50)==(1.,.65,.18) and battery_rgb(51)==(.35,.9,.42)
+    print("[OK] Tests V1.1 : modes du thème et seuils des couleurs.")
+
+def battery_rgb(pct):
+    if pct is None:return (1.,1.,1.)
+    return (1.,.28,.28) if pct<=20 else (1.,.65,.18) if pct<=50 else (.35,.9,.42)
+
+def install11(mode=None):
+    check11()
+    if mode is None:mode=display_mode()
+    # Never request focus during an installation or service upgrade.
+    record_focus("ignoré : installation manuelle")
+    # Existing V1.0 wrapper/service have exactly the same paths and marker.
+    if BASE.exists() or SERVICE.exists():
+        if not (MARKER in read(WRAPPER) and MARKER in read(SERVICE) and HELPER.is_file()
+                and read(TARGET_FILE)==str(target())):
+            raise RuntimeError("Installation existante non reconnue.")
+        old=HELPER.read_bytes()
+        previous=read(MODE_FILE)
+        theme_before=THEME_FILE.read_bytes()
+        overlay_stop()
+        try:
+            # Atomic replacement; native bind mount stays in place.
+            atomic_theme_write(HELPER,Path(__file__).read_bytes())
+            MODE_FILE.write_text(mode+"\n")
+            set_theme_mode(mode)
+            service_start()
+            execute("batocera-services","enable",SERVICE.name)
+        except Exception:
+            overlay_stop()
+            atomic_theme_write(HELPER,old)
+            atomic_theme_write(THEME_FILE,theme_before)
+            if previous:
+                MODE_FILE.write_text(previous+"\n")
+                if ours(target()):overlay_start()
+            else:MODE_FILE.unlink(missing_ok=True)
+            raise
+    else:
+        theme_before=THEME_FILE.read_bytes()
+        install_native()
+        try:
+            MODE_FILE.write_text(mode+"\n")
+            set_theme_mode(mode)
+            overlay_start()
+        except Exception:
+            overlay_stop()
+            if THEME_FILE.read_bytes()!=theme_before:atomic_theme_write(THEME_FILE,theme_before)
+            uninstall_native()
+            raise
+    print("[OK] V1.2 installée, mode",mode)
+    print("[INFO] Redémarrer EmulationStation manuellement pour charger le thème.")
+
+def switch_mode(mode):
+    require_batocera()
+    if not HELPER.is_file() or "VERSION = \"1.2\"" not in read(HELPER):
+        raise RuntimeError("Installer V1.2 avant de changer de mode.")
+    theme_original()
+    previous=display_mode()
+    theme_before=THEME_FILE.read_bytes()
+    overlay_stop()
+    try:
+        set_theme_mode(mode)
+        MODE_FILE.write_text(mode+"\n")
+        if ours(target()):overlay_start()
+    except Exception:
+        atomic_theme_write(THEME_FILE,theme_before)
+        MODE_FILE.write_text(previous+"\n")
+        if ours(target()):overlay_start()
+        raise
+    print("[OK] Mode",mode,"; redémarrer EmulationStation pour appliquer le thème.")
+
+def uninstall11():
+    require_batocera()
+    # Check before touching service; never overwrite a user-edited theme.
+    if THEME_BACKUP.is_file():theme_original()
+    overlay_stop()
+    restore_theme11()
+    uninstall_native()
+    print("[INFO] Redémarrer EmulationStation pour recharger le thème original.")
+
+
+
+def overlay_check():
+    require_batocera()
+    self_test()
+    bolt_test()
+    hid_test()
+    preview4_test()
+    preview5_test()
+    graphical_env()
+    print("\n--- Périphériques HID / Bolt ---")
+    rows=peripheral_rows()
+    for role,name,pct in rows:
+        print("[OK]",role,name,str(pct)+" %")
+    print("\n--- Fenêtres Wayland ---")
+    print(run(["wlrctl","toplevel","list"],2) or "[ATTENTION] Liste indisponible.")
+    print("--- Écrans ---")
+    layer_setup()
+    print("[OK] GTK Layer Shell et primitives sans focus disponibles.")
+    print("[INFO] EmulationStation active :", "oui" if es_active("emulationstation") else "non")
+    theme5_check()
+    print("[OK] Aucun service ni fichier système modifié.")
+
+def overlay_preview(argv):
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--app-id",required=True)
+    parser.add_argument("--monitor",type=int)
+    parser.add_argument("--left",type=int)
+    parser.add_argument("--bottom",type=int)
+    parser.add_argument("--continuous",action="store_true")
+    parser.add_argument("--mode",choices=("natif","couleurs"),default="natif")
+    args=parser.parse_args(argv)
+    if (args.left is not None and not 0<=args.left<=2000) or (args.bottom is not None and not 0<=args.bottom<=1000):
+        raise RuntimeError("Marges hors limites.")
+    require_batocera()
+    graphical_env()
+    if "emulationstation" not in re.sub(r'[^a-z]','',args.app_id.lower()):
+        raise RuntimeError("App ID EmulationStation requis.")
+    if not es_active(args.app_id):
+        raise RuntimeError("EmulationStation doit être la fenêtre active. Alt+Tab si nécessaire.")
+    if THEME_FILE.read_bytes()!=theme_variant(theme_original(),args.mode):
+        raise RuntimeError("Thème non configuré pour ce mode.")
+    import threading
+    state={"rows":[],"pads":[],"sequence":0,"stop":False}
+    def collect():
+        last_sdl=None;last_pad=0;last_peripheral=0;peripherals=[];pads=[]
+        while not state["stop"]:
+            now=time.monotonic()
+            if not es_active(args.app_id):
+                if not args.continuous:return
+                time.sleep(1);continue
+            sdl=run(["sdl2-jstest","--infopath"],3)
+            if sdl!=last_sdl or now-last_pad>=60:
+                pads=controller_preview_rows(run(["batocera-padsinfo"],8),sdl)
+                last_sdl=sdl;last_pad=now
+            if now-last_peripheral>=60 or not last_peripheral:
+                peripherals=peripheral_rows();last_peripheral=now
+            state.update(rows=(pads+peripherals if args.mode=="couleurs" else peripherals),pads=pads,sequence=state["sequence"]+1)
+            if not args.continuous:return
+            time.sleep(2)
+    if not args.continuous:collect()
+    else:threading.Thread(target=collect,daemon=True).start()
+    rows=state["rows"];pads=state["pads"]
+    c,gtk,gdk,layer,cairo,glib,gobject,sig,monitors=layer_setup()
+    if not monitors:
+        raise RuntimeError("Aucun écran.")
+    if args.monitor is None:
+        areas=[m[2].width*m[2].height for m in monitors]
+        if areas.count(max(areas))!=1:
+            raise RuntimeError("Écrans ambigus : préciser --monitor.")
+        selected=monitors[areas.index(max(areas))]
+    else:
+        selected=next((m for m in monitors if m[0]==args.monitor),None)
+        if selected is None:raise RuntimeError("Écran inconnu.")
+    auto_left=args.left is None
+    if auto_left:args.left=round(selected[2].width*.004) if args.mode=="couleurs" else max(0,native_end(selected[2].width,selected[2].height,pads)-round(selected[2].height*.012))
+    if args.bottom is None:args.bottom=round(selected[2].height*0.009)
+    print("[INFO] Placement estimé :",args.left,"px depuis la gauche,",args.bottom,"px depuis le bas ;",len(pads),"manette(s).")
+    P=c.c_void_p;I=c.c_int;D=c.c_double;S=c.c_char_p
+    window=sig(gtk,"gtk_window_new",P,I)(0)
+    sig(gtk,"gtk_window_set_decorated",None,P,I)(window,0)
+    sig(gtk,"gtk_window_set_accept_focus",None,P,I)(window,0)
+    sig(gtk,"gtk_window_set_focus_on_map",None,P,I)(window,0)
+    sig(gtk,"gtk_widget_set_app_paintable",None,P,I)(window,1)
+    screen=sig(gtk,"gtk_widget_get_screen",P,P)(window)
+    visual=sig(gdk,"gdk_screen_get_rgba_visual",P,P)(screen)
+    if not visual:raise RuntimeError("Visuel transparent indisponible.")
+    sig(gtk,"gtk_widget_set_visual",None,P,P)(window,visual)
+    sig(layer,"gtk_layer_init_for_window",None,P)(window)
+    sig(layer,"gtk_layer_set_layer",None,P,I)(window,3)
+    sig(layer,"gtk_layer_set_monitor",None,P,P)(window,selected[1])
+    sig(layer,"gtk_layer_set_keyboard_mode",None,P,I)(window,0)
+    sig(layer,"gtk_layer_set_exclusive_zone",None,P,I)(window,0)
+    for edge,margin in ((0,args.left),(3,args.bottom)):
+        sig(layer,"gtk_layer_set_anchor",None,P,I,I)(window,edge,1)
+        sig(layer,"gtk_layer_set_margin",None,P,I,I)(window,edge,margin)
+    height=round(selected[2].height*0.023)
+    scale=height/32
+    stride=88
+    width=max(1,round(stride*scale*len(rows)))
+    if args.left+width>selected[2].width or args.bottom+height>selected[2].height:
+        raise RuntimeError("Aperçu hors de l'écran choisi.")
+    sig(gtk,"gtk_window_set_default_size",None,P,I,I)(window,width,height)
+    area=sig(gtk,"gtk_drawing_area_new",P)()
+    sig(gtk,"gtk_widget_set_size_request",None,P,I,I)(area,width,height)
+    sig(gtk,"gtk_container_add",None,P,P)(window,area)
+    f={}
+    for name,types in {
+        "set_operator":(I,), "paint":(), "set_source_rgba":(D,D,D,D),
+        "set_line_width":(D,), "rectangle":(D,D,D,D), "stroke":(),
+        "move_to":(D,D),"line_to":(D,D),"arc":(D,D,D,D,D),
+        "select_font_face":(S,I,I),"set_font_size":(D,),"show_text":(S,),
+        "fill":(),"close_path":(),"scale":(D,D),"new_sub_path":(),"new_path":()
+    }.items(): f[name]=sig(cairo,"cairo_"+name,None,P,*types)
+    DRAW=c.CFUNCTYPE(I,P,P,P)
+    @DRAW
+    def draw(widget,cr,data):
+        def a(name,*v):f[name](cr,*v)
+        a("set_operator",0);a("paint");a("set_operator",2);a("scale",scale,scale)
+        for i,(role,name,pct) in enumerate(rows):
+            x=stride*i+3
+            a("set_source_rgba",1,1,1,0.72);a("set_line_width",1.8)
+            if role=="gamepad":
+                # Outline 28 x 20 px, matching keyboard height.
+                a("move_to",x+5,9);a("line_to",x+28,9)
+                a("line_to",x+33,24);a("line_to",x+27,26)
+                a("line_to",x+21,20);a("line_to",x+12,20)
+                a("line_to",x+6,26);a("line_to",x+1,24)
+                a("close_path");a("stroke")
+                a("move_to",x+7,15);a("line_to",x+15,15);a("stroke")
+                a("move_to",x+11,11);a("line_to",x+11,19);a("stroke")
+                for xx,yy in ((23,13),(27,17)):
+                    a("arc",x+xx,yy,1.3,0,6.28318);a("fill")
+            elif role=="keyboard":
+                a("rectangle",x+5,9,25,14);a("stroke")
+                for yy in (12,16,20):
+                    a("move_to",x+8,yy);a("line_to",x+27,yy);a("stroke")
+            else:
+                a("new_path");a("arc",x+17,12,8,3.14159,6.28318)
+                a("line_to",x+25,20);a("arc",x+17,20,8,0,3.14159)
+                a("close_path");a("stroke")
+                a("new_path");a("move_to",x+17,5);a("line_to",x+17,14);a("stroke")
+            a("set_source_rgba",*battery_rgb(pct),0.94)
+            a("select_font_face",b"Sans",0,0);a("set_font_size",19)
+            if pct is not None:
+                a("move_to",x+36,23);a("show_text",(str(pct)+"%").encode())
+            a("new_path")
+        return 1
+    sig(gobject,"g_signal_connect_data",c.c_ulong,P,S,P,P,P,I)(area,b"draw",c.cast(draw,P),None,None,0)
+    sig(gtk,"gtk_widget_realize",None,P)(window)
+    gwindow=sig(gtk,"gtk_widget_get_window",P,P)(window)
+    if not gwindow:raise RuntimeError("Surface graphique introuvable.")
+    region=sig(cairo,"cairo_region_create",P)()
+    sig(gtk,"gtk_widget_input_shape_combine_region",None,P,P)(window,region)
+    sig(gdk,"gdk_window_set_pass_through",None,P,I)(gwindow,1)
+    sig(cairo,"cairo_region_destroy",None,P)(region)
+    if not es_active(args.app_id):
+        raise RuntimeError("EmulationStation a perdu le focus, aperçu annulé.")
+    quit_main=sig(gtk,"gtk_main_quit",None)
+    hide=sig(gtk,"gtk_widget_hide",None,P)
+    end=time.monotonic()+20
+    last_sequence=-1
+    resize=sig(gtk,"gtk_window_resize",None,P,I,I)
+    set_size=sig(gtk,"gtk_widget_set_size_request",None,P,I,I)
+    queue_draw=sig(gtk,"gtk_widget_queue_draw",None,P)
+    show=sig(gtk,"gtk_widget_show_all",None,P)
+    TIMER=c.CFUNCTYPE(I,P)
+    @TIMER
+    def tick(data):
+        nonlocal rows,last_sequence
+        if (not args.continuous and time.monotonic()>=end) or not es_active(args.app_id):
+            state["stop"]=True;hide(window);quit_main();return 0
+        if last_sequence!=state["sequence"]:
+            last_sequence=state["sequence"];rows=state["rows"]
+            left=(round(selected[2].width*.004) if args.mode=="couleurs" else max(0,native_end(selected[2].width,selected[2].height,state["pads"])-round(selected[2].height*.012))) if auto_left else args.left
+            w=max(1,round(stride*scale*len(rows)))
+            if left+w>selected[2].width or not rows:hide(window)
+            else:
+                sig(layer,"gtk_layer_set_margin",None,P,I,I)(window,0,left)
+                set_size(area,w,height);resize(window,w,height);show(window);queue_draw(area)
+        return 1
+    sig(glib,"g_timeout_add",c.c_uint,c.c_uint,TIMER,P)(350,tick,None)
+    print("[INFO] Surcouche continue." if args.continuous else "[INFO] Aperçu 20 secondes.",flush=True)
+    if rows:sig(gtk,"gtk_widget_show_all",None,P)(window)
+    sig(gtk,"gtk_main",None)()
+    state["stop"]=True
+    sig(gtk,"gtk_widget_destroy",None,P)(window)
+    print("[OK] Surcouche fermée.",flush=True)
+
+
+def main():
+    args=sys.argv[1:]
+    if args and args[0]=="--proxy":return proxy(ORIGINAL,args[1:])
+    if args==["--check"]:check11()
+    elif args==["--self-test"]:self_test();bolt_test();hid_test();preview4_test();preview5_test();test11()
+    elif args==["--service-start"]:service_start()
+    elif args==["--service-stop"]:service_stop()
+    elif args in (["--status"],["--service-status"]):status()
+    elif args==["--overlay-worker"]:overlay_worker()
+    elif args and args[0]=="--preview-overlay":overlay_preview(args[1:])
+    elif args==["--focus-off"]:
+        require_batocera()
+        if not HELPER.is_file():raise RuntimeError("Installer le correctif avant de modifier le focus.")
+        FOCUS_DISABLED.touch()
+        print("[OK] Focus automatique désactivé.")
+    elif args==["--focus-on"]:
+        require_batocera()
+        if not HELPER.is_file():raise RuntimeError("Installer le correctif avant de modifier le focus.")
+        FOCUS_DISABLED.unlink(missing_ok=True)
+        print("[OK] Focus automatique autorisé au prochain démarrage.")
+    elif args==["--mode-natif"]:switch_mode("natif")
+    elif args==["--mode-couleurs"]:switch_mode("couleurs")
+    elif args==["--uninstall"]:uninstall11()
+    elif args in ([],["--install"]):install11()
+    elif args==["--install-couleurs"]:install11("couleurs")
+    else:raise RuntimeError("Options : --check, --install, --install-couleurs, --mode-natif, --mode-couleurs, --status, --uninstall")
+    return 0
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        print("[ERREUR]",e,file=sys.stderr)
+        sys.exit(1)
