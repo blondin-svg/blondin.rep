@@ -364,7 +364,7 @@ def install_native():
             SERVICE.unlink()
         shutil.rmtree(BASE)
         raise
-    print("[OK] Correctif Batterie Bluetooth V1.0 installé et activé.")
+    print("[OK] Composant natif du correctif installé et activé.")
     print("Sauvegarde native :",BACKUP)
     print("Aucun redémarrage automatique. Vérifier batocera-padsinfo puis EmulationStation.")
 
@@ -382,7 +382,7 @@ def uninstall_native():
     print("[OK] Correctif désinstallé. Script système original rétabli.")
 
 
-# V1.1 : prototype non persistant, sans toucher à la V1.0.
+# V1.1 : complément graphique Wayland.
 def graphical_env():
     for comm in ("emulationstation","labwc"):
         for p in Path("/proc").glob("[0-9]*"):
@@ -923,10 +923,13 @@ def install11(mode="natif"):
             overlay_stop()
             atomic_theme_write(HELPER,old)
             atomic_theme_write(THEME_FILE,theme_before)
-            if previous:MODE_FILE.write_text(previous+"\n")
+            if previous:
+                MODE_FILE.write_text(previous+"\n")
+                if ours(target()):overlay_start()
             else:MODE_FILE.unlink(missing_ok=True)
             raise
     else:
+        theme_before=THEME_FILE.read_bytes()
         install_native()
         try:
             MODE_FILE.write_text(mode+"\n")
@@ -934,6 +937,7 @@ def install11(mode="natif"):
             overlay_start()
         except Exception:
             overlay_stop()
+            if THEME_FILE.read_bytes()!=theme_before:atomic_theme_write(THEME_FILE,theme_before)
             uninstall_native()
             raise
     print("[OK] V1.1 installée, mode",mode)
@@ -943,10 +947,19 @@ def switch_mode(mode):
     require_batocera()
     if not HELPER.is_file() or "VERSION = \"1.1\"" not in read(HELPER):
         raise RuntimeError("Installer V1.1 avant de changer de mode.")
+    theme_original()
+    previous=display_mode()
+    theme_before=THEME_FILE.read_bytes()
     overlay_stop()
-    set_theme_mode(mode)
-    MODE_FILE.write_text(mode+"\n")
-    if ours(target()):overlay_start()
+    try:
+        set_theme_mode(mode)
+        MODE_FILE.write_text(mode+"\n")
+        if ours(target()):overlay_start()
+    except Exception:
+        atomic_theme_write(THEME_FILE,theme_before)
+        MODE_FILE.write_text(previous+"\n")
+        if ours(target()):overlay_start()
+        raise
     print("[OK] Mode",mode,"; redémarrer EmulationStation pour appliquer le thème.")
 
 def uninstall11():
@@ -1008,6 +1021,7 @@ def overlay_preview(argv):
         while not state["stop"]:
             now=time.monotonic()
             if not es_active(args.app_id):
+                if not args.continuous:return
                 time.sleep(1);continue
             sdl=run(["sdl2-jstest","--infopath"],3)
             if sdl!=last_sdl or now-last_pad>=60:
@@ -1143,8 +1157,9 @@ def overlay_preview(argv):
     print("[INFO] Surcouche continue." if args.continuous else "[INFO] Aperçu 20 secondes.",flush=True)
     if rows:sig(gtk,"gtk_widget_show_all",None,P)(window)
     sig(gtk,"gtk_main",None)()
+    state["stop"]=True
     sig(gtk,"gtk_widget_destroy",None,P)(window)
-    print("[OK] Aperçu fermé. Aucun service ajouté ; le thème agrandi reste actif jusqu’à --restore-theme.")
+    print("[OK] Surcouche fermée.",flush=True)
 
 
 def main():
