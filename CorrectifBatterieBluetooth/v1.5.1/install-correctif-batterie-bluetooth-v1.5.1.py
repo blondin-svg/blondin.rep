@@ -2052,8 +2052,14 @@ def overlay_preview(argv):
     for edge,margin in anchors:
         sig(layer,"gtk_layer_set_anchor",None,P,I,I)(window,edge,1)
         sig(layer,"gtk_layer_set_margin",None,P,I,I)(window,edge,margin)
-    stride=88 if top_zone else 96
-    width=max(1,round(stride*scale*len(rows)))
+    def row_stride(row):
+        # Keep the original spacing for ordinary values; reserve room for ~100%.
+        pct=row[2]
+        if isinstance(pct,ApproximatePercent):return 112 if pct==100 else 100
+        return 96 if pct==100 else 88
+    def rows_width(items):
+        return max(1,round(sum(row_stride(row) for row in items)*scale))
+    width=rows_width(rows)
     if horizontal+width>selected[2].width or vertical+height>selected[2].height:
         raise RuntimeError("Aperçu hors de l'écran choisi.")
     sig(gtk,"gtk_window_set_default_size",None,P,I,I)(window,width,height)
@@ -2075,10 +2081,12 @@ def overlay_preview(argv):
     def draw(widget,cr,data):
         def a(name,*v):f[name](cr,*v)
         a("set_operator",0);a("paint");a("set_operator",2);a("scale",scale,scale)
-        for i,row in enumerate(rows):
+        offset=0
+        for row in rows:
             role,name,pct=row[:3]
             path=row[3] if len(row)>3 else ""
-            x=stride*i+3
+            x=offset+3
+            offset+=row_stride(row)
             a("set_source_rgba",*activity_color(active_icons.get(path,0)));a("set_line_width",1.8)
             if role=="gamepad":
                 # Outline 28 x 20 px, matching keyboard height.
@@ -2132,7 +2140,7 @@ def overlay_preview(argv):
             state["stop"]=True;hide(window);quit_main();return 0
         if last_sequence!=state["sequence"]:
             last_sequence=state["sequence"];rows=state["rows"]
-            w=max(1,round(stride*scale*len(rows)))
+            w=rows_width(rows)
             if horizontal+w>selected[2].width or not rows:hide(window)
             else:
                 set_size(area,w,height);resize(window,w,height);show(window);queue_draw(area)
