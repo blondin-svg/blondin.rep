@@ -1,0 +1,65 @@
+CORRECTIF BATTERIE BLUETOOTH ★ BLONDIN EDITION ★
+V1.3.1 — Batocera 44 / Wayland labwc
+
+Version complète autonome. Mise à niveau V1.2 / V1.3.
+Un seul service batterie_bluetooth_blondin, focus V1.2 conservé.
+Manettes en bas à gauche (mode couleurs sur Fanartstar-custom).
+Clavier et souris à gauche de l'horloge réelle, en bas à droite
+sur Fanartstar-custom. Aucune modification du bloc horloge.
+
+CORRECTION
+Lecture des deux blocs text name="clock" de la vue screen :
+ifHelpPrompts=false : pos 0.94 0.975
+ifHelpPrompts=true : pos 0.94 0.973
+Lecture de ShowHelpPrompts et subset.horlogetaille.
+Prise en charge des quatre tailles de police (0.012, 0.015,
+0.019, 0.024) et du mode 12h/24h.
+Sans size explicite, le calcul reprend la zone par défaut de
+l'horloge ES (5 % de la largeur, hauteur automatique).
+Largeur du texte et hauteur de ligne estimées, pas mesurées
+sur l'écran. Ajustement visuel possible.
+Ancrage Wayland bas droite si l'horloge est dans la moitié basse.
+Les autres thèmes simples restent pris en charge ; en cas
+d'ambiguïté, position de secours en bas à droite.
+Le mode manuel antérieur est conservé. Utiliser --clock-auto
+pour retrouver le nouveau calcul.
+
+1. CONTRÔLE (lecture seule)
+mkdir -p /userdata/saves/Installscripts
+curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/CorrectifBatterieBluetooth/v1.3.1/install-correctif-batterie-bluetooth-v1.3.1.py -o /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py
+python3 /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py --check
+Le diagnostic indique la marge droite, la coordonnée haute en
+pixels et la source XML ou secours. Tests simulés Fanartstar inclus.
+
+2. MISE À NIVEAU
+python3 /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py --install
+python3 /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py --clock-auto
+Pas de redémarrage obligatoire pour le déplacement. Tester
+ensuite un redémarrage complet pour confirmer le focus.
+
+3. RÉGLAGE FACULTATIF
+python3 /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py --clock-position 3.5 97
+Les valeurs sont des marges depuis la droite et le haut en %.
+Augmenter la marge droite déplace les icônes à gauche.
+Augmenter la marge haute déplace les icônes vers le bas.
+Si la zone ne tient plus sur l'écran, calcul automatique de secours.
+--clock-auto revient au calcul automatique.
+Ce réglage redémarre la surcouche uniquement.
+
+4. ÉTAT
+python3 /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py --status
+tail -n 60 /userdata/system/blondin-batterie-bluetooth/overlay.log
+
+5. MODES ET FOCUS
+--mode-natif / --mode-couleurs (redémarrer ES si thème modifié)
+--focus-off / --focus-on
+Autres thèmes : manettes natives, clavier et souris colorés.
+La lecture des variantes complexes n'est pas exhaustive.
+
+6. DÉSINSTALLATION
+python3 /userdata/saves/Installscripts/install-correctif-batterie-bluetooth-v1.3.1.py --uninstall
+batocera-es-swissknife --restart
+
+Tests simulés intégrés mais non exécutés avant publication
+(accès au dépôt impossible depuis le conteneur Python).
+Rendu graphique et alignement exact à valider sur Batocera.
