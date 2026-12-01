@@ -1111,8 +1111,10 @@ def overlay_worker():
 def check11():
     require_batocera()
     self_test();bolt_test();hid_test();preview4_test();preview5_test();test11();test12();test13()
-    if managed_active():theme_original()
-    else:print("[INFO] Autre thème : indicateurs natifs conservés, aucune modification XML.")
+    theme=active_theme()
+    print("[INFO] Thème actif :",theme or "non identifié")
+    if managed_active(theme):theme_original()
+    else:print("[INFO] Autre thème ou thème inconnu : indicateurs natifs conservés, aucune modification XML.")
     graphical_env()
     *_,monitors=layer_setup()
     if monitors:
@@ -1138,6 +1140,8 @@ def battery_rgb(pct):
 def install11(mode=None):
     check11()
     if mode is None:mode=display_mode()
+    if active_theme() is None and THEME_BACKUP.is_file():
+        raise RuntimeError("Thème actif non identifié sur une installation déjà personnalisée. Vérifier ThemeSet avant la mise à niveau.")
     # Never request focus during an installation or service upgrade.
     record_focus("ignoré : installation manuelle")
     # Existing V1.0 wrapper/service have exactly the same paths and marker.
@@ -1159,7 +1163,7 @@ def install11(mode=None):
         except Exception:
             overlay_stop()
             atomic_theme_write(HELPER,old)
-            (atomic_theme_write(THEME_FILE,theme_before) if theme_before is not None else None)
+            if theme_before is not None:atomic_theme_write(THEME_FILE,theme_before)
             if previous:
                 MODE_FILE.write_text(previous+"\n")
                 if ours(target()):overlay_start()
@@ -1174,7 +1178,7 @@ def install11(mode=None):
             overlay_start()
         except Exception:
             overlay_stop()
-            if theme_before is not None and THEME_FILE.read_bytes()!=theme_before:(atomic_theme_write(THEME_FILE,theme_before) if theme_before is not None else None)
+            if theme_before is not None and THEME_FILE.read_bytes()!=theme_before:atomic_theme_write(THEME_FILE,theme_before)
             uninstall_native()
             raise
     print("[OK] V1.3 installée, mode demandé",mode)
@@ -1193,7 +1197,7 @@ def switch_mode(mode):
         MODE_FILE.write_text(mode+"\n")
         if ours(target()):overlay_start()
     except Exception:
-        (atomic_theme_write(THEME_FILE,theme_before) if theme_before is not None else None)
+        if theme_before is not None:atomic_theme_write(THEME_FILE,theme_before)
         MODE_FILE.write_text(previous+"\n")
         if ours(target()):overlay_start()
         raise
