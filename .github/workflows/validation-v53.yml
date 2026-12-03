@@ -12,3 +12,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Contrôler le kit autonome sans installer
         run: python3 GestionnaireBatocera/v5.3/install-gestionnaire-v5.3-COMPLET.py --check
+      - name: Vérifier la suppression du correctif obsolète
+        run: |
+          bash -n install-patch-linuxloader-lindbergh-v1-TEST.sh
+          test ! -e Rambo/nettoyage-rambo.sh
+          ! grep -qi rambo install-patch-linuxloader-lindbergh-v1-TEST.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Gestionnaire-Batocera-v5.3-COMPLET
+          path: GestionnaireBatocera/v5.3/
+          if-no-files-found: error
