@@ -1568,7 +1568,6 @@ def main():
         require(os.geteuid()==0,'Connexion root requise')
         osrel=Path('/etc/os-release').read_text()
         require('batocera' in osrel.lower() and re.search(r'\b44\b',osrel),'Batocera 44 requis')
-        require(not v53_es_active(),'Fermer les jeux et arrêter EmulationStation depuis SSH avant installation (voir readme).')
         import xml.etree.ElementTree as ET
         xml=Path('/userdata/roms/ports/gamelist.xml')
         require(not xml.is_symlink(),'Gamelist symbolique refusé.')
@@ -1582,6 +1581,9 @@ def main():
         subprocess.run(['bash',str(installer)],check=True)
         helpers=Path('/userdata/system/blondin-v4/helpers')
         subprocess.run([sys.executable,str(helpers/'maintenance-v53.py'),'cleanup'],check=True)
+        # Ne jamais arrêter ou relancer ES pour sa fiche Ports.
+        if subprocess.run([sys.executable,str(helpers/'ports-gamelist-v53.py'),'schedule']).returncode:
+            print('[ATTENTION] Fiche Ports non programmée : voir le diagnostic ci-dessus. Gestionnaire installé, ES inchangé.',file=sys.stderr)
         helper=helpers/'modules-v52.py';system=Path('/userdata/system')
         errors=[]
         if (system/'volume-hotkey.py').exists() or (system/'services/volume_hotkey').exists():
@@ -1590,6 +1592,252 @@ def main():
             if subprocess.run([sys.executable,str(helper),'battery','--install']).returncode:errors.append('Manettes et batteries')
         if errors:raise RuntimeError('Gestionnaire installé ; migration incomplète : '+', '.join(errors))
     print('[OK] Gestionnaire v5.3 installé. Aucun redémarrage automatique.')
+
+
+
+# V5.3 STABLE — révision de l'installation, sans arrêt d'EmulationStation.
+V53_PORTS_HELPER = r'''
+#!/usr/bin/env python3
+"""Actualisation ciblée de Ports, immédiate hors ES ou au prochain démarrage."""
+import os, re, stat, subprocess, sys, tempfile, time, xml.etree.ElementTree as ET
+from pathlib import Path
+ROOT=Path('/userdata')
+BOOT=Path('/boot')
+PROC=Path('/proc')
+DESC=__DESC__
+NAME='Gestionnaire Batocera ★ BLONDIN EDITION ★'
+LAUNCHER='Gestionnaire Batocera.sh'
+PENDING=b'BLONDIN_PORTS_GAMELIST_V53\n'
+BEGIN=b'# BEGIN BLONDIN PORTS GAMELIST V53'
+END=b'# END BLONDIN PORTS GAMELIST V53'
+BLOCK=BEGIN+b"""
+if [ "${1:-}" = start ] && [ -f /userdata/system/blondin-v4/helpers/ports-gamelist-v53.pending ]; then
+    ( if command -v timeout >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+          timeout 15 python3 /userdata/system/blondin-v4/helpers/ports-gamelist-v53.py apply
+      fi
+    ) >> /userdata/system/logs/blondin-ports-gamelist-v53.log 2>&1 || :
+fi
+"""+END+b"\n"
+
+def require(ok,msg):
+    if not ok: raise RuntimeError(msg)
+
+def check(p):
+    for q in p.parents: require(not q.is_symlink(),'Dossier symbolique refusé : '+str(q))
+    require(not p.is_symlink() and (not p.exists() or p.is_file()),'Fichier non ordinaire : '+str(p))
+
+def atomic(p,data,mode=None):
+    check(p); p.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix='.'+p.name+'.',dir=p.parent)
+    try:
+        with os.fdopen(fd,'wb') as f:
+            f.write(data);f.flush();os.fsync(f.fileno())
+        if mode is not None: os.chmod(tmp,mode)
+        elif p.exists(): os.chmod(tmp,stat.S_IMODE(p.stat().st_mode))
+        os.replace(tmp,p)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+
+def es_active(proc=PROC):
+    for p in proc.glob('[0-9]*/comm'):
+        try:
+            if p.read_text().strip().startswith('emulationstatio'):return True
+        except OSError:pass
+    return False
+
+def paths(root):
+    return (root/'roms/ports/gamelist.xml',root/'system/blondin-v4/helpers/ports-gamelist-v53.pending')
+
+def render(root):
+    path,_=paths(root)
+    check(path); launcher=path.with_name(LAUNCHER);check(launcher)
+    require(launcher.is_file(),'Lanceur Ports absent : aucune fiche créée.')
+    old=path.read_bytes() if path.exists() else None
+    parser=ET.XMLParser(target=ET.TreeBuilder(insert_comments=True,insert_pis=True))
+    tree=ET.fromstring(old,parser=parser) if old is not None else ET.Element('gameList')
+    require(tree.tag=='gameList','Gamelist XML inattendu : conservé.')
+    games=[g for g in tree.findall('game') if (g.findtext('path') or '').strip().removeprefix('./')==LAUNCHER]
+    if games and all(g.findtext('desc')==DESC for g in games): return old,None
+    if not games:
+        g=ET.SubElement(tree,'game')
+        for tag,val in [('path','./'+LAUNCHER),('name',NAME),('genre','Utilitaire')]:
+            ET.SubElement(g,tag).text=val
+        games=[g]
+    for g in games:
+        n=g.find('desc')
+        if n is None:n=ET.SubElement(g,'desc')
+        n.text=DESC
+    data=ET.tostring(tree,encoding='utf-8',xml_declaration=True)
+    ET.fromstring(data)
+    return old,data
+
+def pending_check(p):
+    check(p)
+    if p.exists():require(p.read_bytes()==PENDING,'Marqueur inattendu : conservé.')
+
+def apply(root=ROOT,proc=PROC,only_pending=True):
+    path,pending=paths(root);pending_check(pending)
+    if only_pending and not pending.exists():return
+    require(not es_active(proc),'EmulationStation actif : fiche laissée en attente.')
+    old,data=render(root)
+    if data is not None:
+        if old is not None:
+            backup=root/'system/backup-gestionnaire-ports'
+            dest=backup/('gamelist-v53-avant-'+time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'.xml')
+            atomic(dest,old,0o600)
+        require(not es_active(proc),'ES vient de démarrer : fiche laissée en attente.')
+        require((path.read_bytes() if path.exists() else None)==old,'Gamelist modifié entre-temps : conservé.')
+        atomic(path,data,0o644 if old is None else None)
+    if pending.exists():pending.unlink()
+    print('[OK] Fiche Ports V5.3 : description permanente, autres métadonnées conservées.')
+
+def boot_content(old):
+    if BEGIN in old or END in old:
+        require(old.count(BLOCK)==1 and old.count(BEGIN)==1 and old.count(END)==1,'Bloc de démarrage modifié : conservé.')
+        return old
+    require(b'\x00' not in old and b'\r' not in old,'Script postshare non standard : conservé.')
+    if old.startswith(b'#!'):
+        idx=old.find(b'\n')
+        if idx<0:return old+b'\n'+BLOCK
+        return old[:idx+1]+BLOCK+old[idx+1:]
+    return BLOCK+old if old else b'#!/bin/bash\n'+BLOCK
+
+def bash_check(data):
+    subprocess.run(['bash','-n'],input=data,check=True,timeout=10)
+
+def boot_readonly():
+    rows=[line.split() for line in Path('/proc/mounts').read_text().splitlines()]
+    rows=[row for row in rows if len(row)>3 and row[1]=='/boot']
+    require(len(rows)==1,'Partition /boot non identifiée : aucune modification.')
+    return 'ro' in rows[0][3].split(',')
+
+def install_hook(root=ROOT,boot=BOOT,live=True):
+    p=boot/'postshare.sh';check(p)
+    old=p.read_bytes() if p.exists() else b''
+    new=boot_content(old)
+    bash_check(old);bash_check(new)
+    if live:
+        init=Path('/etc/init.d/S12populateshare')
+        require(init.is_file() and '/boot/postshare.sh' in init.read_text(errors='replace'),'Point de démarrage postshare non reconnu sur ce système.')
+    if new==old:return
+    if old:
+        backup=root/'system/backup-gestionnaire-ports'/('postshare-v53-avant-'+time.strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid())+'.sh')
+        atomic(backup,old,0o600)
+    ro=boot_readonly() if live else False
+    if ro:subprocess.run(['mount','-o','remount,rw','/boot'],check=True,timeout=10)
+    try:
+        require((p.read_bytes() if p.exists() else b'')==old,'Script postshare modifié entre-temps.')
+        # Le fichier est exécuté par bash, même sur une partition FAT.
+        if live:
+            fd,tmp=tempfile.mkstemp(prefix='.blondin-postshare-',dir=boot)
+            try:
+                with os.fdopen(fd,'wb') as f:f.write(new);f.flush();os.fsync(f.fileno())
+                os.replace(tmp,p)
+            finally:
+                if os.path.exists(tmp):os.unlink(tmp)
+        else:atomic(p,new,0o755)
+    finally:
+        if ro:
+            subprocess.run(['mount','-o','remount,ro','/boot'],check=True,timeout=10)
+
+def schedule(root=ROOT,boot=BOOT,proc=PROC,live=True):
+    path,pending=paths(root);pending_check(pending)
+    if not es_active(proc):
+        apply(root,proc,False);return
+    _,data=render(root)
+    if data is None:
+        if pending.exists():pending.unlink()
+        print('[OK] Description Ports déjà à jour ; aucune modification au démarrage.')
+        return
+    # Installer d'abord le point de démarrage ; écrire le marqueur en dernier.
+    install_hook(root,boot,live)
+    atomic(pending,PENDING,0o600)
+    print('[INFO] ES reste actif. Fiche Ports programmée au prochain démarrage normal de Batocera.')
+
+def self_test():
+    with tempfile.TemporaryDirectory() as d:
+        base=Path(d);root=base/'userdata';boot=base/'boot';boot.mkdir();proc=base/'proc';proc.mkdir()
+        path,pending=paths(root);path.parent.mkdir(parents=True)
+        path.with_name(LAUNCHER).write_text('#!/bin/sh\n')
+        existing=b'#!/bin/bash\n# personnel\nexit 0\n';p=boot/'postshare.sh';p.write_bytes(existing)
+        pid=proc/'123';pid.mkdir();(pid/'comm').write_text('emulationstatio\n')
+        # Première installation, ES actif, fichier XML inexistant.
+        schedule(root,boot,proc,False)
+        require(not path.exists() and pending.read_bytes()==PENDING,'Écriture XML pendant ES actif.')
+        hook=p.read_bytes();require(hook.replace(BLOCK,b'')==existing,'Script utilisateur modifié.')
+        schedule(root,boot,proc,False);require(p.read_bytes()==hook,'Bloc dupliqué.')
+        try:apply(root,proc)
+        except RuntimeError:pass
+        else:raise RuntimeError('Application autorisée pendant ES actif')
+        (pid/'comm').unlink()
+        apply(root,proc);require(not pending.exists(),'Marqueur non consommé.')
+        game=ET.parse(path).getroot().find('game')
+        require(game.findtext('desc')==DESC and game.findtext('path')=='./'+LAUNCHER,'Première fiche incorrecte.')
+        # Mise à jour : modifier le fichier entre installation et redémarrage.
+        old=b'<gameList><!-- personnel --><game><path>./Gestionnaire Batocera.sh</path><name>Perso</name><desc>v5.2</desc><video>./v.mp4</video></game><game><path>./autre.sh</path><desc>Intact</desc></game></gameList>'
+        path.write_bytes(old);(pid/'comm').write_text('emulationstatio\n')
+        schedule(root,boot,proc,False);require(path.read_bytes()==old,'XML actif modifié.')
+        latest=old.replace(b'Intact',b'Actualise');path.write_bytes(latest)
+        (pid/'comm').unlink();apply(root,proc)
+        games=ET.parse(path).getroot().findall('game')
+        require(games[0].findtext('desc')==DESC and games[0].findtext('name')=='Perso' and games[0].findtext('video')=='./v.mp4' and games[1].findtext('desc')=='Actualise','Métadonnées perdues.')
+        require(b'<!-- personnel -->' in path.read_bytes(),'Commentaire perdu.')
+        current=path.read_bytes();(pid/'comm').write_text('emulationstatio\n')
+        schedule(root,boot,proc,False);require(not pending.exists() and path.read_bytes()==current,'Réinstallation non idempotente.')
+        # Hors ES, la modification est immédiate ; aucun nouveau bloc de boot.
+        (pid/'comm').unlink();path.write_bytes(old);schedule(root,boot,proc,False)
+        require(ET.parse(path).getroot().find('game').findtext('desc')==DESC,'Application immédiate absente.')
+        # Gamelist invalide, lien ou bloc de démarrage inconnu : refus sans écriture.
+        path.write_bytes(b'<bad')
+        try:schedule(root,boot,proc,False)
+        except (RuntimeError,ET.ParseError):pass
+        else:raise RuntimeError('XML invalide accepté')
+        require(path.read_bytes()==b'<bad','XML invalide écrasé.')
+        path.unlink();target=base/'perso';target.write_bytes(old);path.symlink_to(target)
+        try:schedule(root,boot,proc,False)
+        except RuntimeError:pass
+        else:raise RuntimeError('Lien accepté')
+        require(target.read_bytes()==old,'Cible du lien modifiée.')
+        try:boot_content(BEGIN+b'\n'+END+b'\n')
+        except RuntimeError:pass
+        else:raise RuntimeError('Bloc inconnu accepté.')
+        # Pas de démarrage ni d'arrêt ES depuis le hook.
+        require(b'S31emulationstation' not in BLOCK and b'reboot' not in BLOCK,'Commande graphique inattendue.')
+    print('[OK] V5.3 installation : première installation, mise à jour, ES actif, démarrage différé, préservation XML et idempotence testés.')
+
+if __name__=='__main__':
+    try:
+        if sys.argv[1:]==['--self-test']:self_test()
+        elif sys.argv[1:]==['schedule']:schedule()
+        elif sys.argv[1:]==['apply']:apply()
+        else:raise RuntimeError('Commande inconnue')
+    except Exception as exc:
+        print('[ERREUR] Ports :',exc,file=sys.stderr);sys.exit(1)
+'''
+
+_v53_original_build = v53_build
+def v53_build(folder):
+    installer=_v53_original_build(folder)
+    helper=folder/'ports-gamelist-v53.py'
+    helper.write_text(V53_PORTS_HELPER.lstrip().replace('__DESC__',repr(V53_DESC),1),encoding='utf-8')
+    compile(helper.read_bytes(),str(helper),'exec')
+    subprocess.run([sys.executable,str(helper),'--self-test'],check=True)
+    inst=installer.read_text(encoding='utf-8')
+    anchor='linuxloader-lindbergh-v53.sh; do'
+    require(inst.count(anchor)==3,'Listes modules V5.3 révision inattendues')
+    inst=inst.replace(anchor,'linuxloader-lindbergh-v53.sh ports-gamelist-v53.py; do')
+    manifest=hashlib.sha256(helper.read_bytes()).hexdigest()+'  '+helper.name+'\n'
+    inst=v502_replace(inst,'\nSHA256BLONDINV4\n','\n'+manifest+'SHA256BLONDINV4\n')
+    # Les contrôles manette restent immédiats. La fiche est traitée uniquement
+    # par le nouveau helper, jamais modifiée pendant qu'ES est actif.
+    a=inst.index("for proc in Path('/proc').glob('[0-9]*/comm'):",inst.index("<<'PYGAMELISTV4'\n"))
+    b=inst.index('\nPYGAMELISTV4\n',a)
+    inst=inst[:a]+"print('[INFO] Fiche Ports : actualisation sûre par le module V5.3.')"+inst[b:]
+    installer.write_text(inst,encoding='utf-8')
+    subprocess.run(['bash','-n',str(installer)],check=True)
+    require('S31emulationstation stop' not in inst and 'S31emulationstation start' not in inst,'Commande ES inattendue.')
+    print('[OK] V5.3 : installation sans arrêt ni relance d’EmulationStation.')
+    return installer
 
 
 if __name__=='__main__':
