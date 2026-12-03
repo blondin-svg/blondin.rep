@@ -1,0 +1,14 @@
+name: Validation V5.3
+on:
+  push:
+    branches: [validation-v5.3]
+permissions:
+  contents: read
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Contrôler le kit autonome sans installer
+        run: python3 GestionnaireBatocera/v5.3/install-gestionnaire-v5.3-COMPLET.py --check
