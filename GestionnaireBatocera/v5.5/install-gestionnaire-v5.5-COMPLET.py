@@ -2280,7 +2280,7 @@ def v53_build(folder):
     inst=installer.read_text(encoding='utf-8')
     for old,new in ((old_manager,new_manager),(old_battery,new_battery),(module,module)):
         old_hash=old_hashes[old.name]
-        require(inst.count(old_hash)==1,'Empreinte V5.5 inattendue : '+old.name)
+        require(inst.count(old_hash)==(2 if old==old_manager else 1),'Empreinte V5.5 inattendue : '+old.name)
         inst=inst.replace(old_hash,hashlib.sha256(new.read_bytes()).hexdigest())
     inst=inst.replace('v5.4.1','v5.5').replace('V5.4.1','V5.5').replace(old_battery.name,new_battery.name)
     installer.write_text(inst,encoding='utf-8')
