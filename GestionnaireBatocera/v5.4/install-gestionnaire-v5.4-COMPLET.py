@@ -1970,7 +1970,7 @@ def v54_test_menus(m):
     def fn(name,next_name):
         a=m.index('\n'+name+'(){')+1
         b=m.index('\n'+next_name+'(){',a)
-        return m[a:b]
+        return m[a:b]+'\n'
     # Tester les fonctions Bash réelles, avec une interface et des services simulés.
     status=fn('onef_web_status_item','onef_web_menu')
     web=fn('onef_web_menu','onef_choose_job')
@@ -2009,6 +2009,27 @@ pause(){ :; }
         (p/'installed').touch()
         out=subprocess.check_output(['bash','-c',stub+openweb+'\nONEF_WEB_DIR="$1"; RUNNING=0; onef_home_web_open','bash',d],text=True)
         require('web --bind' not in openweb and 'confirm ' not in openweb,'Ouverture Web déclenche un démarrage')
+    # État batterie simulé avec le vrai menu commun et les vrais détecteurs.
+    with tempfile.TemporaryDirectory() as d:
+        p=Path(d);base=p/'blondin-batterie-bluetooth';base.mkdir()
+        services=p/'services';services.mkdir();svc=services/'batterie_bluetooth_blondin'
+        (base/'correctif.py').touch();(base/'batocera-padsinfo').touch()
+        battery=fn('v54_battery_installed','v52_battery_menu').replace('/userdata/system',d)
+        # Extraire précisément la fin du menu commun, sans les fonctions voisines.
+        a=m.index('\nv41_menu(){')+1
+        b=m.index('\n}\n',a)+3
+        shared=m[a:b]+'\n'
+        localstub=stub+r"""
+ui_installation_item(){ local mark=✗; [[ "$3" == X ]] && mark=✓; ui_item "$1) $mark $2"; }
+"""
+        for installed in (0,1):
+            if installed:svc.write_text('# BLONDIN BATTERIE BLUETOOTH V1.0\n');svc.chmod(0o755)
+            else:svc.unlink(missing_ok=True)
+            for mode in ('couleurs','natif'):
+                (base/'display-mode').write_text(mode+'\n')
+                out=subprocess.check_output(['bash','-c',localstub+battery+shared+"\nv41_menu TEST Batterie a battery-installed Couleurs b battery-colors Natif c battery-native"],text=True)
+                lines=[x for x in out.splitlines() if re.match(r'^[123]\)',x)]
+                require(lines==[f"1) {'✓' if installed else '✗'} Batterie",('2) ✓ Couleurs' if installed and mode=='couleurs' else '2) Couleurs'),('3) ✓ Natif' if installed and mode=='natif' else '3) Natif')],'États batterie V5.4 : '+repr(lines))
     require("'Manettes et batteries' v52_battery_menu battery-installed" in m,'Indicateur batterie absent')
     require("'Affichage couleurs' v52_battery_colors battery-colors 'Affichage natif' v52_battery_native battery-native" in m,'Indicateurs modes absents')
     require('v41_download_web(){' not in m,'Ancien menu Web restant')
