@@ -41,6 +41,9 @@ cd /userdata/saves/Installscripts
 curl -fLsS https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/v5.4.1/install-gestionnaire-v5.4.1-COMPLET.py -o install-gestionnaire-v5.4.1-COMPLET.py
 python3 install-gestionnaire-v5.4.1-COMPLET.py --check && python3 install-gestionnaire-v5.4.1-COMPLET.py
 
+LANCEUR PERMANENT GITHUB (ALTERNATIVE SSH)
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire.sh | bash'
+
 INSTALLATION LOCALE (HORS LIGNE)
 Copier install-gestionnaire-v5.4.1-COMPLET.py dans
 /userdata/saves/Installscripts puis :
@@ -61,7 +64,7 @@ Le journal de la mise à jour différée est dans
 Ne pas effectuer l'installation depuis le Gestionnaire ouvert
 dans Ports. Des services externes peuvent nécessiter Internet.
 Les helpers existants gardent leurs noms, notamment interface-v501.py.
-Le lanceur permanent reste sur V5.3 jusqu'à validation matérielle.
+Le lanceur permanent pointe désormais vers V5.4.1.
 
 VALIDATION
 Tests automatiques de construction, intégrité, syntaxe,
