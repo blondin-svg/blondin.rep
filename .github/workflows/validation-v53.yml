@@ -1,4 +1,4 @@
-name: Validation batterie V1.5.3
+name: Validation batterie V1.5.4
 on:
   push:
     branches: [validation-v5.3]
@@ -11,12 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          python3 -m py_compile CorrectifBatterieBluetooth/v1.5.3/install-correctif-batterie-bluetooth-v1.5.3-TEST.py
-          python3 CorrectifBatterieBluetooth/v1.5.3/install-correctif-batterie-bluetooth-v1.5.3-TEST.py --self-test
+          python3 -m py_compile CorrectifBatterieBluetooth/v1.5.4/install-correctif-batterie-bluetooth-v1.5.4-TEST.py
+          python3 CorrectifBatterieBluetooth/v1.5.4/install-correctif-batterie-bluetooth-v1.5.4-TEST.py --self-test
       - uses: actions/upload-artifact@v4
         with:
-          name: Correctif-Batterie-V1.5.3-TEST
-          path: |
-            CorrectifBatterieBluetooth/v1.5.3/*.py
-            CorrectifBatterieBluetooth/v1.5.3/*.txt
+          name: Correctif-Batterie-V1.5.4-TEST
+          path: CorrectifBatterieBluetooth/v1.5.4/*.py
           if-no-files-found: error
