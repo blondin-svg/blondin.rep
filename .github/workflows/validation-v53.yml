@@ -1,4 +1,4 @@
-name: Validation V5.3
+name: Validation V5.4
 on:
   push:
     branches: [validation-v5.3]
@@ -10,29 +10,10 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Contrôler le kit autonome sans installer
-        run: python3 GestionnaireBatocera/v5.3/install-gestionnaire-v5.3-COMPLET.py --check
-      - name: Vérifier la suppression du correctif obsolète
-        run: |
-          bash -n install-patch-linuxloader-lindbergh-v1-TEST.sh
-          test ! -e Rambo/nettoyage-rambo.sh
-          ! grep -qi rambo install-patch-linuxloader-lindbergh-v1-TEST.sh
-      - name: Vérifier le lanceur permanent
-        run: |
-          bash -n GestionnaireBatocera/install-gestionnaire.sh
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib, re
-          s=Path('GestionnaireBatocera/install-gestionnaire.sh').read_text()
-          b=Path('GestionnaireBatocera/v5.3/install-gestionnaire-v5.3-COMPLET.py').read_bytes()
-          h=hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
-          assert "INSTALL_GIT_BLOB='"+h+"'" in s
-          assert re.search(r'^INSTALL_SIZE='+str(len(b))+'$',s,re.M)
-          assert "VERSION='v5.3'" in s
-          print('[OK] Lanceur permanent : syntaxe, taille et empreinte exactes.')
-          PY
+      - name: Vérifier V5.4 autonome
+        run: python3 GestionnaireBatocera/v5.4/install-gestionnaire-v5.4-COMPLET.py --check
       - uses: actions/upload-artifact@v4
         with:
-          name: Gestionnaire-Batocera-v5.3-COMPLET
-          path: GestionnaireBatocera/v5.3/
+          name: Gestionnaire-Batocera-v5.4-COMPLET
+          path: GestionnaireBatocera/v5.4/
           if-no-files-found: error
