@@ -1,4 +1,4 @@
-name: Validation V5.4
+name: Validation V5.4.1
 on:
   push:
     branches: [validation-v5.3]
@@ -10,10 +10,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Vérifier V5.4 autonome
-        run: python3 GestionnaireBatocera/v5.4/install-gestionnaire-v5.4-COMPLET.py --check
+      - run: python3 GestionnaireBatocera/v5.4.1/install-gestionnaire-v5.4.1-COMPLET.py --check
       - uses: actions/upload-artifact@v4
         with:
-          name: Gestionnaire-Batocera-v5.4-COMPLET
-          path: GestionnaireBatocera/v5.4/
+          name: Gestionnaire-Batocera-v5.4.1-COMPLET
+          path: GestionnaireBatocera/v5.4.1/
           if-no-files-found: error
