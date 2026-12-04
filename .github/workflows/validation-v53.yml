@@ -1,4 +1,4 @@
-name: Validation batterie V1.5.4
+name: Validation Gestionnaire V5.5
 on:
   push:
     branches: [validation-v5.3]
@@ -11,10 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          python3 -m py_compile CorrectifBatterieBluetooth/v1.5.4/install-correctif-batterie-bluetooth-v1.5.4-TEST.py
-          python3 CorrectifBatterieBluetooth/v1.5.4/install-correctif-batterie-bluetooth-v1.5.4-TEST.py --self-test
+          python3 -m py_compile GestionnaireBatocera/v5.5/install-gestionnaire-v5.5-COMPLET.py
+          python3 GestionnaireBatocera/v5.5/install-gestionnaire-v5.5-COMPLET.py --check
+          python3 CorrectifBatterieBluetooth/v1.5.4/install-correctif-batterie-bluetooth-v1.5.4.py --self-test
       - uses: actions/upload-artifact@v4
         with:
-          name: Correctif-Batterie-V1.5.4-TEST
-          path: CorrectifBatterieBluetooth/v1.5.4/*.py
+          name: Gestionnaire-Batocera-v5.5-COMPLET
+          path: |
+            GestionnaireBatocera/v5.5/*.py
+            GestionnaireBatocera/v5.5/*.txt
           if-no-files-found: error
