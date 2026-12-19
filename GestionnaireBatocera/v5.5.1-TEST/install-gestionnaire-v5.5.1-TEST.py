@@ -14,6 +14,12 @@ MARK='# BLONDIN VISUELS PORTS V551 TEST'
 OLD="    if games and all(g.findtext('desc')==DESC for g in games): return old,None"
 NEW="""    # BLONDIN VISUELS PORTS V551 TEST
     artwork={'image':'cover.png','marquee':'logo.png','fanart':'fanart.png'}
+    metadata={'developer':'Blondin / ChatGPT','publisher':'Blondin Edition','releasedate':'20261123T000000','genre':'Utilitaire / Gestion système','players':'1','lang':'fr','region':'fr'}
+    def expected(g):
+        values=dict(metadata)
+        if (g.findtext('name') or '').strip() in ('','Gestionnaire Batocera',NAME):
+            values['name']=NAME
+        return values
     def needs(g,tag,filename):
         value=(g.findtext(tag) or '').strip()
         if value:
@@ -21,11 +27,15 @@ NEW="""    # BLONDIN VISUELS PORTS V551 TEST
             if not candidate.is_absolute():candidate=path.parent/candidate
             if candidate.is_file():return False
         return (path.parent/'images/gestionnaire-batocera'/filename).is_file()
-    if games and all(g.findtext('desc')==DESC and not any(needs(g,t,f) for t,f in artwork.items()) for g in games): return old,None"""
+    if games and all(g.findtext('desc')==DESC and all(g.findtext(t)==v for t,v in expected(g).items()) and not any(needs(g,t,f) for t,f in artwork.items()) for g in games): return old,None"""
 # Existing correct paths must not trigger an endless rewrite.
 NEW=NEW.replace("if candidate.is_file():return False","if candidate.is_file():return False")
 ANCHOR="        n.text=DESC"
 INSERT="""        n.text=DESC
+        for tag,value in expected(g).items():
+            node=g.find(tag)
+            if node is None:node=ET.SubElement(g,tag)
+            node.text=value
         for tag,filename in artwork.items():
             if needs(g,tag,filename):
                 node=g.find(tag)
@@ -55,9 +65,20 @@ def atomic(path,data,mode=0o644):
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
 def patch(src):
-    if MARK in src:return src
+    if MARK in src:
+        require('Blondin / ChatGPT' in src,'Ancien helper TEST inattendu')
+        return src
     require(src.count(OLD)==1 and src.count(ANCHOR)==1,'Helper V5.5 inattendu')
     out=src.replace(OLD,NEW,1).replace(ANCHOR,INSERT,1)
+    import re
+    desc=("Gestionnaire multifonction spécialement conçu pour Batocera 44. "
+          "Centralise l'installation, la configuration, la maintenance et la mise à jour du système. "
+          "Gestion des services et correctifs, installation de logiciels, organisation des systèmes arcade, "
+          "sauvegarde et restauration des paramètres, Syncthing, sauvegarde cloud 1fichier, "
+          "gestion des batteries des périphériques et diagnostics système. "
+          "Compatible Mini-PC et Steam Deck. Interface en français, utilisable au clavier et à la manette.")
+    out,n=re.subn(r'^DESC=.*$',lambda m:'DESC='+repr(desc),out,count=1,flags=re.M)
+    require(n==1,'Description introuvable')
     compile(out,'ports-gamelist-v53.py','exec')
     return out
 def test_helper(src):
@@ -74,6 +95,8 @@ def test_helper(src):
         old,data=ns['render'](root);tree=ET.fromstring(data);g=tree.find('game')
         for tag,name in {'image':'cover.png','marquee':'logo.png','fanart':'fanart.png'}.items():
             require(g.findtext(tag)=='./images/gestionnaire-batocera/'+name,'Balise absente : '+tag)
+        for tag,value in {'developer':'Blondin / ChatGPT','publisher':'Blondin Edition','releasedate':'20261123T000000','genre':'Utilitaire / Gestion système','players':'1','lang':'fr','region':'fr','name':'Gestionnaire Batocera ★ BLONDIN EDITION ★'}.items():
+            require(g.findtext(tag)==value,'Métadonnée incorrecte : '+tag)
         require(g.findtext('playcount')=='7' and len(tree.findall('game'))==2,'Métadonnées perdues')
         xml.write_bytes(data);require(ns['render'](root)[1] is None,'Non idempotent')
         xml.unlink();require(ET.fromstring(ns['render'](root)[1]).find('game').findtext('fanart') is not None,'Première installation')
