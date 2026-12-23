@@ -1,12 +1,12 @@
 #!/bin/bash
 # Gestionnaire Batocera ★ BLONDIN EDITION ★
-# Lanceur permanent — version officielle actuelle : v5.5.1.
+# Lanceur permanent — version officielle actuelle : v5.6.2.
 # Actualiser les trois valeurs du kit à chaque nouvelle version officielle.
 set -Eeuo pipefail
-VERSION='v5.5.1'
-INSTALL_URL='https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/v5.5.1/install-gestionnaire-v5.5.1-COMPLET.py'
-INSTALL_GIT_BLOB='60006f5384dcc4674db9087273b1b75504072502'
-INSTALL_SIZE=8667
+VERSION='v5.6.2'
+INSTALL_URL='https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/v5.6.2/install-gestionnaire-v5.6.2-COMPLET.py'
+INSTALL_GIT_BLOB='03cb1f8da98aa869186d3fd631d1f43e83dc0cab'
+INSTALL_SIZE=11581
 if [[ "$(id -u)" -ne 0 ]] || ! grep -qi batocera /etc/os-release || ! grep -Eq '(^|[^0-9])44([^0-9]|$)' /etc/os-release; then
   echo '[ERREUR] Batocera 44 et SSH root requis.' >&2
   exit 1
