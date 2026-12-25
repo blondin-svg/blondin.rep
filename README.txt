@@ -11,7 +11,7 @@ GESTIONNAIRE BATOCERA — V5.7 STABLE
 
 Installation permanente depuis GitHub (SSH / Termius) :
 
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire.sh | bash'
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire-v5.7.sh | bash'
 
 Installation locale : télécharger le script depuis
 https://github.com/blondin-svg/blondin.rep/tree/main/GestionnaireBatocera/v5.7
