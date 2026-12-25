@@ -4,9 +4,9 @@
 
 Dépôt de scripts, utilitaires, correctifs et ressources graphiques pour personnaliser et maintenir Batocera. Les outils sont principalement destinés à Batocera 44 sur Mini-PC x86_64 et Steam Deck. Vérifier la compatibilité propre à chaque module avant installation.
 
-## Gestionnaire Batocera — V5.6.2 STABLE
+## Gestionnaire Batocera — V5.7 STABLE
 
-Le gestionnaire centralise la configuration du système, la maintenance, les logiciels, les services, les sauvegardes et l’intégration de Quiver DreamerCG.
+Le gestionnaire centralise la configuration du système, la maintenance, les logiciels, les services, les sauvegardes, l’intégration de Quiver DreamerCG et les systèmes personnalisés.
 
 ### Installation permanente depuis GitHub
 
@@ -20,11 +20,11 @@ Le lanceur permanent pointe vers la version officielle et effectue un contrôle 
 
 ### Installation locale
 
-Télécharger le [script V5.6.2](GestionnaireBatocera/v5.6.2/install-gestionnaire-v5.6.2-COMPLET.py), le copier dans `/userdata/saves/Installscripts/`, puis :
+Télécharger le [script V5.7](GestionnaireBatocera/v5.7/install-gestionnaire-v5.7-COMPLET.py), le copier dans `/userdata/saves/Installscripts/`, puis :
 
 ```bash
 cd /userdata/saves/Installscripts
-python3 install-gestionnaire-v5.6.2-COMPLET.py --check && python3 install-gestionnaire-v5.6.2-COMPLET.py
+python3 install-gestionnaire-v5.7-COMPLET.py --check && python3 install-gestionnaire-v5.7-COMPLET.py
 ```
 
 ### Lancement
@@ -35,9 +35,9 @@ Depuis Ports ou via SSH :
 bash /userdata/system/gestionnaire-batocera.sh
 ```
 
-[Documentation V5.6.2](GestionnaireBatocera/v5.6.2/README-V5.6.2.txt) · [Toutes les versions](GestionnaireBatocera/)
+[Documentation V5.7](GestionnaireBatocera/v5.7/README-V5.7.md) · [Toutes les versions](GestionnaireBatocera/)
 
-La V5.6.2 R2 TEST a été validée sur Mini-PC. L’installation finale via le lanceur permanent et l’installation vierge restent à valider.
+La V5.7 STABLE est la version définitive publiée. Elle installe automatiquement le port « Redémarrer sous Windows », applique ses droits d’exécution, télécharge ses visuels et met à jour le gamelist Ports.
 
 ## Contenu du dépôt
 
@@ -65,7 +65,7 @@ Les packs contiennent des ressources graphiques pour les fiches EmulationStation
 
 ## Précautions
 
-Exécuter les commandes SSH en root uniquement sur une machine Batocera compatible. Lire la documentation du module et sauvegarder ses réglages et données avant toute modification. Les scripts TEST sont expérimentaux. Une connexion Internet est nécessaire pour les installations qui récupèrent des composants distants.
+Exécuter les commandes SSH en root uniquement sur une machine Batocera compatible. Lire la documentation du module et sauvegarder ses réglages et données avant toute modification. Les anciennes versions TEST sont conservées uniquement pour référence. Une connexion Internet est nécessaire pour les installations qui récupèrent des composants distants.
 
 ## Documentation et crédits
 
