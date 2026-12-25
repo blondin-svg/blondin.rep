@@ -131,7 +131,7 @@ def _media_bytes(z, role):
         candidates.append(info)
     require(len(candidates)==1, 'Visuel Windows '+role+' introuvable ou ambigu dans visuels_ports_batocera_logiciels.zip')
     data=z.read(candidates[0]); suffix=Path(candidates[0].filename).suffix.lower()
-    require(data.startswith(b'\\x89PNG\\r\\n\\x1a\\n') if suffix=='.png' else data.startswith(b'\\xff\\xd8\\xff'),'Visuel Windows '+role+' invalide')
+    require(data.startswith(b'\x89PNG\r\n\x1a\n') if suffix=='.png' else data.startswith(b'\xff\xd8\xff'),'Visuel Windows '+role+' invalide')
     return data
 
 def install_windows_port(root):
