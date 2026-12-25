@@ -23,7 +23,7 @@ curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --ma
 python3 - "$TMP" "$INSTALL_GIT_BLOB" "$INSTALL_SIZE" <<'PY'
 import hashlib, pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
-actual = hashlib.sha1(bytes([0]) + data).hexdigest()
+actual = hashlib.sha1(b'blob ' + str(len(data)).encode() + bytes([0]) + data).hexdigest()
 if len(data) != int(sys.argv[3]) or actual != sys.argv[2]:
     sys.exit('[ERREUR] Intégrité du fichier Git incorrecte ; installation annulée.')
 compile(data, sys.argv[1], 'exec')
