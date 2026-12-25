@@ -7,18 +7,18 @@ PRÉSENTATION
 
 Dépôt de scripts, utilitaires, correctifs et ressources graphiques pour personnaliser et maintenir Batocera. Les outils sont principalement destinés à Batocera 44 sur Mini-PC x86_64 et Steam Deck. Vérifier la compatibilité propre à chaque module avant installation.
 
-GESTIONNAIRE BATOCERA — V5.6.2 STABLE
+GESTIONNAIRE BATOCERA — V5.7 STABLE
 
 Installation permanente depuis GitHub (SSH / Termius) :
 
 bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire.sh | bash'
 
 Installation locale : télécharger le script depuis
-https://github.com/blondin-svg/blondin.rep/tree/main/GestionnaireBatocera/v5.6.2
+https://github.com/blondin-svg/blondin.rep/tree/main/GestionnaireBatocera/v5.7
 et le copier dans /userdata/saves/Installscripts/.
 
 cd /userdata/saves/Installscripts
-python3 install-gestionnaire-v5.6.2-COMPLET.py --check && python3 install-gestionnaire-v5.6.2-COMPLET.py
+python3 install-gestionnaire-v5.7-COMPLET.py --check && python3 install-gestionnaire-v5.6.2-COMPLET.py
 
 Lancement depuis Ports ou SSH :
 bash /userdata/system/gestionnaire-batocera.sh
@@ -26,7 +26,7 @@ bash /userdata/system/gestionnaire-batocera.sh
 Documentation :
 https://github.com/blondin-svg/blondin.rep/blob/main/GestionnaireBatocera/v5.6.2/README-V5.6.2.txt
 
-La V5.6.2 R2 TEST a été validée sur Mini-PC. L’installation finale via le lanceur permanent et l’installation vierge restent à valider.
+La V5.7 STABLE est la version définitive publiée. Elle installe automatiquement le port Redémarrer sous Windows, applique les droits d’exécution, télécharge les visuels et met à jour le gamelist Ports.
 
 CONTENU DU DÉPÔT
 
@@ -80,7 +80,7 @@ marquee = logo
 
 PRÉCAUTIONS
 
-Exécuter les commandes SSH en root uniquement sur une machine Batocera compatible. Lire la documentation du module et sauvegarder ses réglages et données avant toute modification. Les scripts TEST sont expérimentaux. Une connexion Internet est nécessaire pour les installations qui récupèrent des composants distants.
+Exécuter les commandes SSH en root uniquement sur une machine Batocera compatible. Lire la documentation du module et sauvegarder ses réglages et données avant toute modification. Les anciennes versions TEST sont conservées uniquement pour référence. Une connexion Internet est nécessaire pour les installations qui récupèrent des composants distants.
 
 DÉPÔT OFFICIEL
 https://github.com/blondin-svg/blondin.rep
