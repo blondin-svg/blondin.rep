@@ -13,7 +13,7 @@ Le gestionnaire centralise la configuration du système, la maintenance, les log
 Depuis SSH (par exemple Termius) :
 
 ```bash
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire.sh | bash'
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire-v5.7.sh | bash'
 ```
 
 Le lanceur permanent pointe vers la version officielle et effectue un contrôle d’intégrité ainsi qu’une vérification préalable.
