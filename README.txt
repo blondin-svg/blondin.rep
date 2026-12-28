@@ -9,24 +9,33 @@ Dépôt de scripts, utilitaires, correctifs et ressources graphiques pour person
 
 GESTIONNAIRE BATOCERA — V5.7 STABLE
 
-Installation permanente depuis GitHub (SSH / Termius) :
+Installation depuis GitHub en SSH root ou Termius
 
-bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire-v5.7.sh | bash'
+bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire.sh | bash'
 
-Installation locale : télécharger le script depuis
-https://github.com/blondin-svg/blondin.rep/tree/main/GestionnaireBatocera/v5.7
-et le copier dans /userdata/saves/Installscripts/.
+Le lanceur universel installe automatiquement la base si elle est absente.
+Il télécharge les composants et les visuels depuis GitHub, puis supprime
+sa copie temporaire de l’installateur Python.
 
-cd /userdata/saves/Installscripts
-python3 install-gestionnaire-v5.7-COMPLET.py --check && python3 install-gestionnaire-v5.6.2-COMPLET.py
+Installation à partir du fichier local hors connexion
 
-Lancement depuis Ports ou SSH :
+Si vous disposez de install-gestionnaire-v5.7-COMPLET-LOCAL.py, copiez-le
+dans /userdata/saves/Installscripts/ et lancez-le en SSH root.
+
+python3 /userdata/saves/Installscripts/install-gestionnaire-v5.7-COMPLET-LOCAL.py
+
+Le kit local inclut les modules et les visuels. Une première installation
+de la v5.7 ne nécessite aucune version antérieure du Gestionnaire.
+
+Lancement depuis Ports ou SSH
+
 bash /userdata/system/gestionnaire-batocera.sh
 
-Documentation :
-https://github.com/blondin-svg/blondin.rep/blob/main/GestionnaireBatocera/v5.6.2/README-V5.6.2.txt
+La v5.7 intègre le menu des systèmes personnalisés, la gestion de Quiver
+et le raccourci Ports « Redémarrer sous Windows » avec ses visuels.
 
-La V5.7 STABLE est la version définitive publiée. Elle installe automatiquement le port Redémarrer sous Windows, applique les droits d’exécution, télécharge les visuels et met à jour le gamelist Ports.
+Documentation v5.7 et commandes de vérification
+https://github.com/blondin-svg/blondin.rep/blob/main/GestionnaireBatocera/v5.7/README-V5.7.txt
 
 CONTENU DU DÉPÔT
 

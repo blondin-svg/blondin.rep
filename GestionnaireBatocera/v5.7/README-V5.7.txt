@@ -1,46 +1,75 @@
-GESTIONNAIRE BATOCERA — BLONDIN EDITION V5.7 STABLE
+GESTIONNAIRE BATOCERA — BLONDIN EDITION
+Version 5.7 STABLE pour Batocera 44
 
-Version définitive pour Batocera 44.
+INSTALLATION LOCALE HORS CONNEXION
 
-Installation distante :
+Copiez install-gestionnaire-v5.7-COMPLET-LOCAL.py dans
+/userdata/saves/Installscripts/. Le fichier contient les scripts, les
+modules et les visuels nécessaires à l’installation du Gestionnaire.
+Vous pouvez l’utiliser sur une installation vierge de Batocera 44 ou
+pour mettre à jour un Gestionnaire compatible.
+
+Vérification facultative sur des fichiers temporaires
+
+  python3 /userdata/saves/Installscripts/install-gestionnaire-v5.7-COMPLET-LOCAL.py --check
+
+Installation en SSH root, par exemple depuis Termius
+
+  python3 /userdata/saves/Installscripts/install-gestionnaire-v5.7-COMPLET-LOCAL.py
+
+Attendez le message [OK] V5.7 STABLE installée. Une seconde exécution peut
+indiquer que la v5.7 est déjà installée. L’installateur local reste dans
+le dossier où vous l’avez copié.
+
+INSTALLATION DEPUIS GITHUB
+
+Le lanceur universel installe la base automatiquement si elle est absente.
+Il télécharge les composants et les visuels pendant l’installation. Une
+connexion Internet est nécessaire. Le fichier Python téléchargé par le lanceur est
+temporaire.
+
   bash -o pipefail -c 'curl -fsSL https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/install-gestionnaire.sh | bash'
 
-Installation autonome :
-  python3 install-gestionnaire-v5.7-COMPLET.py
+Pour conserver le fichier Python de l’installateur en ligne dans
+Installscripts, utilisez ces commandes dans la même session SSH.
 
-Cette version intègre :
-- la gestion des systèmes personnalisés Hacks et Windows Retro ;
-- la sélection limitée aux systèmes réellement visibles dans Batocera ;
-- la correction des touches Retour arrière et Supprimer dans les saisies ;
-- la commande Windows forcée sur le système source « windows », afin d’éviter
-  l’erreur « Invalid system: hacks/windowsretro » ;
-- le port « Redémarrer sous Windows ».
+  d=/userdata/saves/Installscripts
+  f=install-gestionnaire-v5.7-COMPLET-AUTONOME.py
+  mkdir -p "$d" &&
+  curl -fsSL "https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/v5.7/$f" -o "$d/$f" &&
+  python3 "$d/$f"
 
-Le raccourci Windows est installé automatiquement dans :
-  /userdata/roms/ports/Redemarrer-Windows.sh
+LANCEMENT
 
-L’installeur applique directement les droits d’exécution (équivalent à
-chmod +x) et n’attend aucune commande supplémentaire. Le script détecte
-Windows Boot Manager avec efibootmgr, programme le prochain démarrage puis
-utilise shutdown -r now.
+Ouvrez « Gestionnaire Batocera » dans Ports ou lancez-le en SSH.
 
-Les visuels sont téléchargés depuis :
-  visuels_ports_batocera_logiciels.zip
+  bash /userdata/system/gestionnaire-batocera.sh
 
-Correspondance des fichiers Ports :
-  cover.png  -> thumbnail
-  fanart.png -> image et fanart
-  logo.png   -> marquee
+Si EmulationStation était ouvert, sa liste Ports peut se mettre à jour
+au prochain redémarrage normal. L’installation ne redémarre pas Batocera.
 
-Le gamelist Ports est créé ou mis à jour avec le nom, la description, la date
-du jour, le développeur ChatGPT et l’éditeur Blondin Edition.
+CONTENU DE LA V5.7 STABLE
 
-Une sauvegarde est créée dans :
-  /userdata/saves/Installscripts/Gestionnaire-V57/
+- Menu des systèmes personnalisés avec création, réparation, sauvegarde,
+  restauration et désinstallation.
+- Gestion de Hacks et Windows Retro. Les commandes Windows utilisent le
+  système source « windows ».
+- Sélection des systèmes visibles et édition clavier avec Retour arrière
+  et Supprimer.
+- Intégration de Quiver DreamerCG et visuels Ports du Gestionnaire et de Quiver.
+- Raccourci « Redémarrer sous Windows » avec jaquette, fanart et logo.
 
-Après l’installation, fermez puis relancez le Gestionnaire Batocera pour
-recharger le menu. L’installation ne redémarre pas automatiquement Batocera.
+Une connexion peut être nécessaire ensuite pour installer ou mettre à jour
+des logiciels tiers depuis les menus, notamment Quiver DreamerCG.
 
-Tests intégrés validés : syntaxe shell, idempotence, sauvegarde/restauration,
-réparation, désinstallation protégée, systèmes visibles et édition clavier.
+REDÉMARRER SOUS WINDOWS
 
+Sur un PC en double démarrage UEFI, le raccourci Ports utilise l’entrée
+Windows Boot Manager pour le prochain démarrage. Il est installé dans
+/userdata/roms/ports/Redemarrer-Windows.sh.
+
+Les sauvegardes de la mise à niveau 5.7 sont dans
+/userdata/saves/Installscripts/Gestionnaire-V57/.
+
+Dépôt officiel
+https://github.com/blondin-svg/blondin.rep
