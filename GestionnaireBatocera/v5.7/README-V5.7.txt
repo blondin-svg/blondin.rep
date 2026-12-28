@@ -77,3 +77,7 @@ https://github.com/blondin-svg/blondin.rep
 CORRECTIF V5.7 STABLE — systèmes personnalisés
 
 Lors de la création ou modification d’un système personnalisé, l’installeur remplace maintenant automatiquement %SYSTEM% et %SYSTEMNAME% par le système natif de référence (notamment windows). Les jeux Hacks et Windows Retro peuvent donc être lancés directement.
+
+CORRECTIF RUNNERS WINE
+
+Le Gestionnaire synchronise maintenant chaque ligne hacks["jeu"].wine-runner vers windows["jeu"].wine-runner, car les systèmes personnalisés sont lancés via le système Windows natif. Le runner choisi est ainsi conservé et le bottle est créé dans le bon runner.
