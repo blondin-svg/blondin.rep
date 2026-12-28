@@ -73,3 +73,7 @@ Les sauvegardes de la mise à niveau 5.7 sont dans
 
 Dépôt officiel
 https://github.com/blondin-svg/blondin.rep
+
+CORRECTIF V5.7 STABLE — systèmes personnalisés
+
+Lors de la création ou modification d’un système personnalisé, l’installeur remplace maintenant automatiquement %SYSTEM% et %SYSTEMNAME% par le système natif de référence (notamment windows). Les jeux Hacks et Windows Retro peuvent donc être lancés directement.
