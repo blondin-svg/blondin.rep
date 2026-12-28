@@ -81,3 +81,7 @@ Lors de la création ou modification d’un système personnalisé, l’installe
 CORRECTIF RUNNERS WINE
 
 Le Gestionnaire synchronise maintenant chaque ligne hacks["jeu"].wine-runner vers windows["jeu"].wine-runner, car les systèmes personnalisés sont lancés via le système Windows natif. Le runner choisi est ainsi conservé et le bottle est créé dans le bon runner.
+
+VERSION FINALE 3 — TOUS LES SYSTÈMES PERSONNALISÉS
+
+La synchronisation des runners Wine est générique : tout système personnalisé créé par le Gestionnaire recopie automatiquement son réglage wine-runner vers le système windows natif utilisé au lancement.
