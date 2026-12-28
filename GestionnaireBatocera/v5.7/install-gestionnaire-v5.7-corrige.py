@@ -169,6 +169,18 @@ def install_windows_port(root):
     ET.indent(tree,space='  ');atomic(gl,ET.tostring(rootnode,encoding='utf-8',xml_declaration=True)+b'\n')
     print('[OK] Raccourci Windows installé avec chmod +x, visuels et gamelist Ports.')
 
+def migrate_custom_commands(root):
+    es=root/'system/configs/emulationstation'
+    for name in ('hacks','windowsretro'):
+        cfg=es/('es_systems_'+name+'.cfg')
+        if not cfg.is_file():
+            continue
+        data=read(cfg).decode('utf-8')
+        fixed=data.replace('-systemname %SYSTEMNAME%','-systemname windows').replace('-system %SYSTEM%','-system windows')
+        if fixed!=data:
+            atomic(cfg,fixed.encode('utf-8'))
+            print('[OK] Commande personnalisée corrigée :',name)
+
 def batocera():
     require(os.geteuid()==0,'Lancer en SSH root.')
     osr=Path('/etc/os-release').read_text()
@@ -196,9 +208,13 @@ def install(check):
     if old is not None:atomic(b/'systemes-perso-v57.py',old)
     old_port=root/'roms/ports/Redemarrer-Windows.sh'
     if old_port.exists():atomic(b/'Redemarrer-Windows.sh',read(old_port))
+    for custom_name in ('hacks','windowsretro'):
+        custom_cfg=root/'system/configs/emulationstation'/('es_systems_'+custom_name+'.cfg')
+        if custom_cfg.exists():atomic(b/custom_cfg.name,read(custom_cfg))
     try:
         atomic(helper,SOURCE);os.chmod(helper,0o755)
         atomic(manager,o.encode());os.chmod(manager,0o755)
+        migrate_custom_commands(root)
         install_windows_port(root)
     except Exception:
         atomic(manager,raw)
