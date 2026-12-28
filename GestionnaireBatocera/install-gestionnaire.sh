@@ -1,38 +1,40 @@
 #!/bin/bash
 # Gestionnaire Batocera ★ BLONDIN EDITION ★
-# Lanceur permanent — v5.7 STABLE, installation complète ou mise à niveau.
-# Le script est vérifié par taille, empreinte Git et syntaxe avant exécution.
+# Lanceur universel : récupère le dernier installateur stable publié.
 set -Eeuo pipefail
-VERSION='v5.7 STABLE finale'
-INSTALL_URL='https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera/v5.7/install-gestionnaire-v5.7-final.py'
-INSTALL_GIT_BLOB='1d2b51b99a6ec6ac4372f3db348f0de128e02dcb'
-INSTALL_SIZE=5354
-if [[ "$(id -u)" -ne 0 ]] || ! grep -qi batocera /etc/os-release || ! grep -Eq '(^|[^0-9])44([^0-9]|$)' /etc/os-release; then
-  echo '[ERREUR] Batocera 44 et SSH root requis.' >&2
+
+BASE_URL='https://raw.githubusercontent.com/blondin-svg/blondin.rep/main/GestionnaireBatocera'
+VERSION_FILE="$BASE_URL/latest.txt"
+
+if [[ "$(id -u)" -ne 0 ]] || ! grep -qi batocera /etc/os-release; then
+  echo '[ERREUR] Batocera et SSH root requis.' >&2
   exit 1
 fi
+
 for cmd in curl python3 mktemp; do
-  command -v "$cmd" >/dev/null 2>&1 || { echo "[ERREUR] Outil absent : $cmd" >&2; exit 1; }
+  command -v "$cmd" >/dev/null 2>&1 || {
+    echo "[ERREUR] Outil absent : $cmd" >&2
+    exit 1
+  }
 done
-TMP="$(mktemp /tmp/gestionnaire-blondin.XXXXXXXX)"
-chmod 600 "$TMP"
+
+TMP="$(mktemp /tmp/gestionnaire-blondin.XXXXXXXX.py)"
 trap 'rm -f -- "$TMP"' EXIT
-printf '[INFO] Téléchargement du Gestionnaire %s...
-' "$VERSION"
-curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 240 --output "$TMP" "$INSTALL_URL"
-python3 - "$TMP" "$INSTALL_GIT_BLOB" "$INSTALL_SIZE" <<'PY'
-import hashlib, pathlib, sys
+
+RELATIVE_PATH="$(curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 60 "$VERSION_FILE" | tr -d '
+')"
+if [[ ! "$RELATIVE_PATH" =~ ^v[0-9]+\.[0-9]+/install-gestionnaire-v[0-9]+\.[0-9]+\.[0-9]+-AUTONOME\.py$ ]]; then
+  echo '[ERREUR] Pointeur de version GitHub invalide.' >&2
+  exit 1
+fi
+
+INSTALL_URL="$BASE_URL/$RELATIVE_PATH"
+echo "[INFO] Téléchargement du Gestionnaire depuis : $RELATIVE_PATH"
+curl --fail --location --silent --show-error --retry 3 --connect-timeout 20 --max-time 300 --output "$TMP" "$INSTALL_URL"
+python3 - "$TMP" <<'PY'
+import pathlib, sys
 data = pathlib.Path(sys.argv[1]).read_bytes()
-h = hashlib.sha1()
-h.update(b'blob ')
-h.update(str(len(data)).encode())
-h.update(bytearray([0]))
-h.update(data)
-actual = h.hexdigest()
-expected = sys.argv[2]
-if actual != expected or len(data) != int(sys.argv[3]):
-    raise SystemExit('[ERREUR] Empreinte ou taille incorrecte pour l’installateur téléchargé.')
 compile(data, sys.argv[1], 'exec')
 print('[OK] Syntaxe Python vérifiée.')
 PY
-python3 "$TMP" "$@"
+exec python3 "$TMP" "$@"
