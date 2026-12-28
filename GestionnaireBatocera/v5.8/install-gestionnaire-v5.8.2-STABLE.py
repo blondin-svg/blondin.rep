@@ -207,7 +207,8 @@ def install(check):
         if NS['sync_custom_wine_runners'](root):
             print('[OK] Runners Wine personnalisés synchronisés avec windows.')
         install_windows_port(root)
-        print('[OK] V5.7 STABLE déjà installée ; raccourci Windows et visuels vérifiés.')
+        print('[OK] V5.8.2 STABLE déjà installée ; raccourci Windows, visuels et runners vérifiés.')
+        print('[IMPORTANT] Après chaque changement de runner Wine dans un jeu personnalisé, fermez puis relancez le Gestionnaire pour synchroniser windows.')
         return
     safe(helper)
     b=root/'saves/Installscripts/Gestionnaire-V57'/datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -232,8 +233,9 @@ def install(check):
         if old is not None:atomic(helper,old)
         elif helper.exists():helper.unlink()
         raise
-    print('[OK] V5.7 STABLE installée. Sauvegarde :',b)
-    print('[INFO] Fermer puis relancer le Gestionnaire. Aucun redémarrage forcé.')
+    print('[OK] V5.8.2 STABLE installée. Sauvegarde :',b)
+    print('[IMPORTANT] Après chaque changement de runner Wine dans un jeu personnalisé, fermez puis relancez le Gestionnaire pour synchroniser windows.')
+    print('[INFO] Aucun redémarrage forcé de Batocera.')
 
 if __name__=='__main__':
     try:
