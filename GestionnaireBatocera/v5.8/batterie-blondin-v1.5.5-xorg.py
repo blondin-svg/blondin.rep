@@ -420,7 +420,7 @@ def native_service_stop():
 def service_start():
     native_service_start()
     launch_start()
-    if MODE_FILE.exists():overlay_start()
+    if read(MODE_FILE)=="couleurs":overlay_start()
 
 def service_stop():
     overlay_stop()
@@ -2154,7 +2154,7 @@ def install11(mode=None):
         try:
             MODE_FILE.write_text(mode+"\n")
             set_theme_mode(mode)
-            overlay_start()
+            if mode == "couleurs":overlay_start()
         except Exception:
             overlay_stop()
             if theme_before is not None and THEME_FILE.read_bytes()!=theme_before:atomic_theme_write(THEME_FILE,theme_before)
@@ -2174,7 +2174,7 @@ def switch_mode(mode):
     try:
         set_theme_mode(mode)
         MODE_FILE.write_text(mode+"\n")
-        if ours(target()):overlay_start()
+        if ours(target()) and mode == "couleurs":overlay_start()
     except Exception:
         if theme_before is not None:atomic_theme_write(THEME_FILE,theme_before)
         MODE_FILE.write_text(previous+"\n")
